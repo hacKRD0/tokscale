@@ -1,0 +1,19 @@
+.shell { width: min(1180px, 100% - 2rem); margin: 2rem auto 5rem; color: var(--service-text); }
+.shell h1 { font-size: clamp(2rem, 5vw, 3.25rem); margin: 0; font-family: var(--font-display), serif; }
+.shell h2 { margin: 0 0 .8rem; font-size: 1.15rem; }
+.shell p { margin: .3rem 0 .75rem; }
+.header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1.25rem; }
+.header > div { flex: 1 0 17rem; }
+.stack { display: grid; gap: 1rem; }
+.panel { border: 1px solid var(--service-border); border-radius: 12px; padding: 1rem; background: var(--service-surface); }
+.filters, .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: .75rem; }
+.filters label { display: grid; gap: .25rem; min-width: 0; }
+.shell input:not([type=checkbox]), .shell select, .shell button {
+  background: var(--service-surface); color: var(--service-text); border: 1px solid var(--service-border);
+  border-radius: 6px; padding: .48rem; min-width: 0;
+}
+.shell a { color: #5098e6; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; margin-top: .85rem; }
+.totals strong { display: block; font-variant-numeric: tabular-nums; font-size: 1.5rem; }
+.subagents { list-style: none; padding: 0; }
+.subagents li { padding-block: .5rem; border-bottom: 1px solid var(--service-border); }

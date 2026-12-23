@@ -1,54 +1,50 @@
-import type { Metadata } from "next";
-import { Navigation } from "@/components/layout/Navigation";
-import { HomePage } from "@/components/home/HomePage";
-import { getCommunitySnapshot, getFeaturedHuman, getModelLeaderboard } from "@/lib/explore";
-import { getHomeCapital } from "@/lib/capital/ledger/home";
-import { isPrerenderedDeployment } from "@/lib/prerender";
-import { homeUrl } from "@/lib/seo/urls";
+import { getSession } from "@/lib/auth/session";
+import { buildPrivateReport, dimensions, type Filters } from "@/lib/privateUsage/report";
+import { readPrivateUsage, readSessionLinks } from "@/lib/privateUsage/store";
+import { usageDay } from "@/lib/privateUsage/schema";
+import { UsageDashboard } from "./UsageDashboard";
+import styles from "./usage.module.css";
 
-// Declared per-page rather than on the root layout: `alternates.canonical` is
-// inherited by every nested route, so putting it in app/layout.tsx would point
-// every page on the site at the home page.
-export const metadata: Metadata = {
-  alternates: {
-    canonical: homeUrl(),
-  },
-};
+export const dynamic = "force-dynamic";
 
-/** Where pages are prerendered, rebuild this one in the background as often as the explore rollups refresh. */
-export const revalidate = 600;
-
-/** The home page features this account. It is pinned by hand: change the username to feature someone else. */
-const FEATURED_HUMAN_USERNAME = "Dicklesworthstone";
-
-/**
- * A per-request render shows the sections it could load. A prerendered page is
- * published as a whole and kept for ten minutes, so there a failed load fails
- * the rebuild and the last complete page stays up.
- */
-function section<T>(load: Promise<T>): Promise<T | null> {
-  return isPrerenderedDeployment() ? load : load.catch(() => null);
+function day(value: string | string[] | undefined) {
+  const parsed = usageDay.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
 }
 
-export default async function Page() {
-  const [snapshot, featured, models, capital] = await Promise.all([
-    section(getCommunitySnapshot("30d")),
-    section(getFeaturedHuman(FEATURED_HUMAN_USERNAME, "30d")),
-    section(getModelLeaderboard({ period: "30d", sort: "users", limit: 2 })),
-    section(getHomeCapital()),
-  ]);
+export default async function Page({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const owner = await getSession();
+  const heading = <><h1>Usage Ledger</h1><p>Private development analytics based on Tokscale. <a href="https://github.com/hacKRD0/tokscale/tree/private-analytics" rel="noreferrer">Source code</a></p></>;
+  if (!owner) {
+    return <main className={styles.shell}>{heading}<a href="/api/auth/github">Sign in with GitHub</a></main>;
+  }
+  const params = await searchParams;
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const offset = params.range === "today" ? 0 : params.range === "week" ? 6 : 29;
+  now.setUTCDate(now.getUTCDate() - offset);
+  const hasRange = params.range === "custom";
+  const from = params.range === "all" ? undefined : hasRange ? day(params.from) : now.toISOString().slice(0, 10);
+  const to = params.range === "all" ? undefined : hasRange ? day(params.to) : today;
+  const filters: Filters = { descendants: params.descendants !== "0" };
+  for (const dimension of dimensions) {
+    const value = params[dimension];
+    if (typeof value === "string" && value.length <= 200) filters[dimension] = value;
+  }
 
-  return (
-    <>
-      <Navigation />
-      <HomePage
-        snapshot={snapshot}
-        featuredHuman={featured?.human ?? null}
-        humansCoverage={featured?.coverage ?? null}
-        models={models?.rows ?? []}
-        modelsCoverage={models?.coverage ?? null}
-        capital={capital}
-      />
-    </>
-  );
+  const [rows, links] = await Promise.all([
+    readPrivateUsage(owner.id, from, to),
+    filters.session && filters.descendants ? readSessionLinks(owner.id, filters.device) : undefined,
+  ]);
+  const report = buildPrivateReport(rows, filters, links);
+  return <main className={styles.shell}>
+    <header className={styles.header}>
+      <div>{heading}</div>
+      <a href="/device">Connect CLI</a>
+      <form method="post" action="/api/auth/logout"><button type="submit">Sign out</button></form>
+    </header>
+    <UsageDashboard key={JSON.stringify([filters, from, to])} report={report} filters={filters} from={from} to={to} />
+  </main>;
 }

@@ -267,6 +267,13 @@
       "when": 1796823336666,
       "tag": "0037_user_hidden_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797989111880,
+      "tag": "0038_private-session-days",
+      "breakpoints": true
     }
   ]
 }

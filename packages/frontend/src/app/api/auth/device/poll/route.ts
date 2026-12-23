@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { db, deviceCodes, users } from "@/lib/db";
 import { eq, and, gt } from "drizzle-orm";
 import { issuePersonalTokenInTransaction } from "@/lib/auth/personalTokens";
+import { isOwner } from "@/lib/auth/owner";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { deviceCode } = body;
 
-    if (!deviceCode) {
+    if (typeof deviceCode !== "string" || deviceCode.length > 128) {
       return NextResponse.json(
         { error: "Missing device code" },
         { status: 400 }
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
         .where(eq(users.id, record.userId))
         .limit(1);
 
-      if (!user) {
+      if (!user || !isOwner(user.githubId)) {
         return { status: "user_not_found" as const };
       }
 

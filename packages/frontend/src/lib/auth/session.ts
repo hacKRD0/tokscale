@@ -3,6 +3,7 @@ import { db, sessions, users } from "@/lib/db";
 import { eq, and, gt } from "drizzle-orm";
 import { generateRandomString, hashToken } from "./utils";
 import { authenticatePersonalToken } from "./personalTokens";
+import { isOwner, ownerGitHubId } from "./owner";
 
 const SESSION_COOKIE_NAME = "tt_session";
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -56,6 +57,7 @@ export async function getSession(): Promise<SessionUser | null> {
   }
 
   const { user } = result[0];
+  if (!isOwner(user.githubId)) return null;
 
   return {
     id: user.id,
@@ -127,7 +129,9 @@ export async function clearSession(): Promise<void> {
 export async function validateApiToken(
   token: string
 ): Promise<SessionUser | null> {
-  const result = await authenticatePersonalToken(token);
+  const githubId = ownerGitHubId();
+  if (githubId === null) return null;
+  const result = await authenticatePersonalToken(token, { githubId });
 
   if (result.status !== "valid") {
     return null;

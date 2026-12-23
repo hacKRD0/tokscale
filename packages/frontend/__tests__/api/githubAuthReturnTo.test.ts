@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockState = vi.hoisted(() => {
   const cookieStore = {
@@ -118,23 +118,27 @@ beforeAll(async () => {
 
 beforeEach(() => {
   mockState.reset();
-  process.env.APP_URL = "https://tokscale.ai";
+  vi.stubEnv("APP_URL", "https://ledger.example.test");
+  vi.stubEnv("OWNER_GITHUB_ID", "123");
+  vi.stubEnv("GITHUB_CLIENT_ID", "fixture-client-id");
+  vi.stubEnv("GITHUB_CLIENT_SECRET", "fixture-client-secret");
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("GitHub OAuth returnTo safety", () => {
   it.each([
     ["/settings", "/settings"],
     ["/device?code=abc", "/device?code=abc"],
-    ["https://evil.test/path", "/leaderboard"],
-    ["//evil.test/path", "/leaderboard"],
-    ["@evil.test/path", "/leaderboard"],
-    ["\\evil.test\\path", "/leaderboard"],
-    ["%2f%2fevil.test/path", "/leaderboard"],
-    ["%5cevil.test%5cpath", "/leaderboard"],
+    ["https://evil.test/path", "/"],
+    ["//evil.test/path", "/"],
+    ["@evil.test/path", "/"],
+    ["\\evil.test\\path", "/"],
+    ["%2f%2fevil.test/path", "/"],
+    ["%5cevil.test%5cpath", "/"],
   ])("stores safe returnTo value for %s", async (returnTo, expected) => {
     await startGET(
       new Request(
-        `https://tokscale.ai/api/auth/github?returnTo=${encodeURIComponent(returnTo)}`
+        `https://ledger.example.test/api/auth/github?returnTo=${encodeURIComponent(returnTo)}`
       )
     );
 
@@ -160,11 +164,11 @@ describe("GitHub OAuth returnTo safety", () => {
 
     const response = await callbackGET(
       new Request(
-        "https://tokscale.ai/api/auth/github/callback?code=ok&state=state-token"
+        "https://ledger.example.test/api/auth/github/callback?code=ok&state=state-token"
       )
     );
 
-    expect(response.headers.get("location")).toBe("https://tokscale.ai/leaderboard");
+    expect(response.headers.get("location")).toBe("https://ledger.example.test/");
   });
 
   it("redirects to a safe same-origin relative callback returnTo", async () => {
@@ -174,12 +178,12 @@ describe("GitHub OAuth returnTo safety", () => {
 
     const response = await callbackGET(
       new Request(
-        "https://tokscale.ai/api/auth/github/callback?code=ok&state=state-token"
+        "https://ledger.example.test/api/auth/github/callback?code=ok&state=state-token"
       )
     );
 
     expect(response.headers.get("location")).toBe(
-      "https://tokscale.ai/device?code=abc"
+      "https://ledger.example.test/device?code=abc"
     );
   });
 
@@ -206,12 +210,21 @@ describe("GitHub OAuth returnTo safety", () => {
 
     const response = await callbackGET(
       new Request(
-        "https://tokscale.ai/api/auth/github/callback?code=ok&state=state-token"
+        "https://ledger.example.test/api/auth/github/callback?code=ok&state=state-token"
       )
     );
 
     expect(response.headers.get("location")).toBe(
-      "https://tokscale.ai/u/Freakyskittle?period=month"
+      "https://ledger.example.test/u/Freakyskittle?period=month"
     );
+  });
+
+  it("rejects a verified GitHub profile other than the configured owner", async () => {
+    vi.stubEnv("OWNER_GITHUB_ID", "456");
+    mockState.cookieStore.get.mockReturnValue({ value: JSON.stringify({ state: "state-token", returnTo: "/" }) });
+    const response = await callbackGET(new Request("https://ledger.example.test/api/auth/github/callback?code=ok&state=state-token"));
+    expect(response.status).toBe(403);
+    expect(mockState.upsertGitHubUserProfile).not.toHaveBeenCalled();
+    expect(mockState.createSession).not.toHaveBeenCalled();
   });
 });

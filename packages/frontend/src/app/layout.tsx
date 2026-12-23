@@ -3,10 +3,9 @@ import { connection } from "next/server";
 import { JetBrains_Mono, Figtree, Instrument_Serif } from "next/font/google";
 import NextTopLoader from "nextjs-toploader";
 import { ToastContainer } from "react-toastify";
-import { WebAnalytics } from "@/components/analytics/WebAnalytics";
 import { isPrerenderedDeployment } from "@/lib/prerender";
 import { Providers } from "@/lib/providers";
-import { getRootMetadata } from "@/lib/seo/rootMetadata";
+import { privateOrigin } from "@/lib/auth/owner";
 import "./globals.css";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -36,7 +35,13 @@ export async function generateMetadata(): Promise<Metadata> {
   // Calling connection() here makes every route render per request, so skip it
   // where the origin is known at build time.
   if (!isPrerenderedDeployment()) await connection();
-  return getRootMetadata();
+  return {
+    metadataBase: new URL(privateOrigin() ?? "http://localhost:3000"),
+    title: "Usage Ledger",
+    description: "Private development analytics based on Tokscale.",
+    robots: { index: false, follow: false },
+    icons: { icon: "/usage-ledger.svg" },
+  };
 }
 
 export const viewport: Viewport = {
@@ -53,7 +58,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           {children}
         </Providers>
         <ToastContainer position="top-right" />
-        {process.env.VERCEL ? <WebAnalytics /> : null}
       </body>
     </html>
   );

@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import { db, deviceCodes } from "@/lib/db";
 import { generateDeviceCode, generateUserCode } from "@/lib/auth/utils";
-import { getPublicOrigin } from "@/lib/seo/urls";
+import { ownerGitHubId, privateOrigin } from "@/lib/auth/owner";
 
 const DEVICE_CODE_EXPIRY_SECONDS = 900; // 15 minutes
 const POLL_INTERVAL_SECONDS = 5;
 
 export async function POST(request: Request) {
   try {
+    const baseUrl = privateOrigin();
+    if (!baseUrl || ownerGitHubId() === null) {
+      return NextResponse.json({ error: "Private instance is not configured" }, { status: 503 });
+    }
     const body = await request.json().catch(() => ({}));
-    const deviceName = body.deviceName || "Unknown Device";
+    const deviceName = typeof body?.deviceName === "string" ? body.deviceName.slice(0, 120) : "CLI";
 
     // Generate codes
     const deviceCode = generateDeviceCode();
@@ -23,8 +27,6 @@ export async function POST(request: Request) {
       deviceName,
       expiresAt,
     });
-
-    const baseUrl = getPublicOrigin();
 
     return NextResponse.json({
       deviceCode,

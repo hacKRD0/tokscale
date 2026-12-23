@@ -3,8 +3,12 @@ import { cookies } from "next/headers";
 import { getAuthorizationUrl } from "@/lib/auth/github";
 import { sanitizeAuthReturnTo } from "@/lib/auth/returnTo";
 import { generateRandomString } from "@/lib/auth/utils";
+import { ownerGitHubId, privateOrigin } from "@/lib/auth/owner";
 
 export async function GET(request: Request) {
+  if (!privateOrigin() || ownerGitHubId() === null || !process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
+    return NextResponse.json({ error: "Owner OAuth is not configured" }, { status: 503 });
+  }
   const { searchParams } = new URL(request.url);
   const returnTo = sanitizeAuthReturnTo(searchParams.get("returnTo"));
 

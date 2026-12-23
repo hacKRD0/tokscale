@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockState = vi.hoisted(() => {
   const authenticatePersonalToken = vi.fn();
@@ -25,8 +25,10 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.stubEnv("OWNER_GITHUB_ID", "42");
   mockState.reset();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("GET /api/auth/token", () => {
   it("returns 401 when the bearer token is missing", async () => {
@@ -53,6 +55,7 @@ describe("GET /api/auth/token", () => {
     expect(response.status).toBe(401);
     expect(mockState.authenticatePersonalToken).toHaveBeenCalledWith("tt_invalid", {
       touchLastUsedAt: false,
+      githubId: 42,
     });
     expect(await response.json()).toEqual({ error: "Invalid API token" });
   });
@@ -69,6 +72,7 @@ describe("GET /api/auth/token", () => {
     expect(response.status).toBe(401);
     expect(mockState.authenticatePersonalToken).toHaveBeenCalledWith("tt_expired", {
       touchLastUsedAt: false,
+      githubId: 42,
     });
     expect(await response.json()).toEqual({ error: "API token has expired" });
   });
@@ -93,6 +97,7 @@ describe("GET /api/auth/token", () => {
     expect(response.status).toBe(200);
     expect(mockState.authenticatePersonalToken).toHaveBeenCalledWith("tt_valid", {
       touchLastUsedAt: false,
+      githubId: 42,
     });
   });
 

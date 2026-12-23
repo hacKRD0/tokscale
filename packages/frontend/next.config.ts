@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import { CAPITAL_REDIRECTS } from "./src/lib/capital/redirects";
 
 const nextConfig: NextConfig = {
+  agentRules: false,
   // Produce a self-contained output directory for Docker / Node deployments.
   // Vercel ignores this and uses its own file-tracing pipeline, so the
   // production deploy is unaffected. Local `next build` will emit an
@@ -43,7 +44,7 @@ const nextConfig: NextConfig = {
       headers: [
         {
           key: "X-DNS-Prefetch-Control",
-          value: "on",
+          value: "off",
         },
         {
           key: "X-Frame-Options",

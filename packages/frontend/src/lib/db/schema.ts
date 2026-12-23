@@ -16,11 +16,27 @@ import {
   primaryKey,
   check,
 } from "drizzle-orm/pg-core";
+import type { UsageCell } from "../privateUsage/schema";
 import { relations, sql } from "drizzle-orm";
 import {
   USERS_USERNAME_LOWER_UNIQUE_INDEX,
   usernameLowerExpression,
 } from "./usernameIndex";
+
+export const privateSessionDays = pgTable("private_session_days", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  device: text("device").notNull(),
+  deviceName: text("device_name"),
+  day: date("day").notNull(),
+  client: text("client").notNull(),
+  session: text("session").notNull(),
+  parent: text("parent"),
+  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+  messages: bigint("messages", { mode: "number" }).notNull(),
+  cells: jsonb("cells").$type<UsageCell[]>().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.day, t.client, t.session, t.device] }),
+]);
 
 // ============================================================================
 // USERS

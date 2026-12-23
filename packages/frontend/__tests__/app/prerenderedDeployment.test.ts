@@ -39,18 +39,19 @@ describe("root layout metadata", () => {
     expect(connection).toHaveBeenCalledTimes(1);
   });
 
-  it("does not force every route to render per request on a prerendered deployment", async () => {
+  it("keeps private pages request-time on Vercel", async () => {
     vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("APP_URL", "https://ledger.example.org");
     const { generateMetadata } = await import("../../src/app/layout");
     const metadata = await generateMetadata();
-    expect(connection).not.toHaveBeenCalled();
-    expect(metadata.metadataBase?.toString()).toBe("https://tokscale.ai/");
+    expect(connection).toHaveBeenCalledTimes(1);
+    expect(metadata.metadataBase?.toString()).toBe("https://ledger.example.org/");
   });
 });
 
 describe("home page", () => {
   async function renderHome() {
-    const { default: Page } = await import("../../src/app/(main)/page");
+    const { default: Page } = await import("../../src/app/(main)/PublicLanding");
     const tree = (await Page()) as ReactElement<{ children: ReactElement<Record<string, unknown>>[] }>;
     return tree.props.children[1].props;
   }

@@ -10,5 +10,5 @@
  * cookies, headers or search params stays per-request on both.
  */
 export function isPrerenderedDeployment(): boolean {
-  return Boolean(process.env.VERCEL);
+  return false;
 }

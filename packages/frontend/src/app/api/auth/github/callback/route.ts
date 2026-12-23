@@ -11,8 +11,7 @@ import {
   rewriteReturnToForRenamedUser,
   upsertGitHubUserProfile,
 } from "@/lib/auth/syncGitHubUser";
-import { getPublicOrigin } from "@/lib/seo/urls";
-import { trackServerEvent } from "@/lib/analytics/server";
+import { isOwner, privateOrigin } from "@/lib/auth/owner";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -20,7 +19,8 @@ export async function GET(request: Request) {
   const state = searchParams.get("state");
   const error = searchParams.get("error");
 
-  const baseUrl = getPublicOrigin();
+  const baseUrl = privateOrigin();
+  if (!baseUrl) return NextResponse.json({ error: "Invalid APP_URL" }, { status: 503 });
 
   // Handle OAuth errors
   if (error) {
@@ -60,9 +60,12 @@ export async function GET(request: Request) {
 
     // Fetch user info from GitHub
     const githubUser = await getGitHubUser(accessToken);
+    if (!isOwner(githubUser.id)) {
+      return NextResponse.json({ error: "Owner access required" }, { status: 403 });
+    }
     const email = githubUser.email || (await getGitHubUserEmail(accessToken));
 
-    const { user, isNewUser, previousUsername } = await upsertGitHubUserProfile(
+    const { user, previousUsername } = await upsertGitHubUserProfile(
       {
         githubId: githubUser.id,
         login: githubUser.login,
@@ -71,10 +74,6 @@ export async function GET(request: Request) {
         email,
       },
     );
-
-    if (isNewUser) {
-      trackServerEvent("signed_up", request);
-    }
 
     // Create session
     const sessionToken = await createSession(user.id, {
@@ -94,6 +93,6 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL(returnTo, baseUrl));
   } catch (err) {
     console.error("GitHub OAuth callback error:", err);
-    return NextResponse.redirect(`${baseUrl}/leaderboard?error=auth_failed`);
+    return NextResponse.redirect(`${baseUrl}/?error=auth_failed`);
   }
 }

@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 import { authenticatePersonalToken } from "@/lib/auth/personalTokens";
 import { getBearerToken } from "@/lib/auth/bearerToken";
-import {
-  GITHUB_FORCED_PROBE_COOLDOWN_MS,
-  maybeRefreshStaleGitHubUserById,
-} from "@/lib/auth/syncGitHubUser";
+import { ownerGitHubId } from "@/lib/auth/owner";
 
 export async function GET(request: Request) {
   try {
     const token = getBearerToken(request.headers.get("Authorization"));
-    if (!token) {
+    const githubId = ownerGitHubId();
+    if (!token || githubId === null) {
       return NextResponse.json(
         { error: "Missing or invalid Authorization header" },
         { status: 401 }
@@ -18,6 +16,7 @@ export async function GET(request: Request) {
 
     const authResult = await authenticatePersonalToken(token, {
       touchLastUsedAt: false,
+      githubId,
     });
 
     if (authResult.status === "invalid") {
@@ -31,16 +30,11 @@ export async function GET(request: Request) {
       );
     }
 
-    const forceProbe = new URL(request.url).searchParams.get("sync") === "1";
-    const refreshed = await maybeRefreshStaleGitHubUserById(authResult.userId, {
-      ...(forceProbe ? { ttlMs: GITHUB_FORCED_PROBE_COOLDOWN_MS } : {}),
-    });
-
     return NextResponse.json({
       user: {
-        username: refreshed ? refreshed.username : authResult.username,
-        displayName: refreshed ? refreshed.displayName : authResult.displayName,
-        avatarUrl: refreshed ? refreshed.avatarUrl : authResult.avatarUrl,
+        username: authResult.username,
+        displayName: authResult.displayName,
+        avatarUrl: authResult.avatarUrl,
       },
     });
   } catch (error) {

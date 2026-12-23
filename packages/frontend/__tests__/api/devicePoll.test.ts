@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockState = vi.hoisted(() => {
   const selectResults: Array<Array<Record<string, unknown>>> = [];
@@ -109,9 +109,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.stubEnv("OWNER_GITHUB_ID", "42");
   mockState.reset();
   issuePersonalTokenInTransaction.mockReset();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("POST /api/auth/device/poll", () => {
   it("locks the device code row and issues the token inside the transaction", async () => {
@@ -126,6 +128,7 @@ describe("POST /api/auth/device/poll", () => {
     mockState.pushSelectResult([
       {
         id: "user-1",
+        githubId: 42,
         username: "alice",
         avatarUrl: "https://example.com/alice.png",
       },

@@ -38,6 +38,7 @@ export type PersonalTokenAuthResult =
 
 export interface AuthenticatePersonalTokenOptions {
   touchLastUsedAt?: boolean;
+  githubId?: number;
 }
 
 const TOKEN_NAME_LOCK_NAMESPACE = "personal_token_names";
@@ -207,7 +208,8 @@ export async function authenticatePersonalToken(
     })
     .from(apiTokens)
     .innerJoin(users, eq(apiTokens.userId, users.id))
-    .where(eq(apiTokens.token, tokenHashed))
+    .where(and(eq(apiTokens.token, tokenHashed),
+      options.githubId === undefined ? undefined : eq(users.githubId, options.githubId)))
     .limit(1);
 
   if (result.length === 0) {

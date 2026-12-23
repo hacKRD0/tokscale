@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockState = vi.hoisted(() => {
   const selectResults: Array<Array<Record<string, unknown>>> = [];
@@ -136,6 +136,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.stubEnv("OWNER_GITHUB_ID", "42");
   mockState.reset();
   generateRandomString.mockClear();
   generateRandomString.mockReturnValue("plain_session_token");
@@ -143,6 +144,7 @@ beforeEach(() => {
   hashToken.mockImplementation((token: string) => `hashed_${token}`);
   authenticatePersonalToken.mockReset();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("browser sessions", () => {
   it("stores a hash while returning the plaintext session token", async () => {
@@ -171,6 +173,7 @@ describe("browser sessions", () => {
           username: "alice",
           displayName: "Alice",
           avatarUrl: null,
+          githubId: 42,
         },
       },
     ]);
@@ -182,6 +185,7 @@ describe("browser sessions", () => {
       username: "alice",
       displayName: "Alice",
       avatarUrl: null,
+      githubId: 42,
     });
     expect(hashToken).toHaveBeenCalledWith("plain_cookie_token");
     expect(mockState.eq).toHaveBeenCalledWith(
@@ -269,6 +273,6 @@ describe("browser sessions", () => {
       // forgets to disable Authorization-header auth.
       githubId: null,
     });
-    expect(authenticatePersonalToken).toHaveBeenCalledWith("tt_personal_token");
+    expect(authenticatePersonalToken).toHaveBeenCalledWith("tt_personal_token", { githubId: 42 });
   });
 });

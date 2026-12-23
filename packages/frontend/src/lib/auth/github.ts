@@ -1,8 +1,12 @@
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID!;
 const GITHUB_CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET!;
-import { getPublicOrigin } from "@/lib/seo/urls";
+import { privateOrigin } from "./owner";
 
-const GITHUB_REDIRECT_URI = `${getPublicOrigin()}/api/auth/github/callback`;
+function getCallbackUrl() {
+  const origin = privateOrigin();
+  if (!origin) throw new Error("Invalid private APP_URL");
+  return `${origin}/api/auth/github/callback`;
+}
 
 export interface GitHubUser {
   id: number;
@@ -18,7 +22,7 @@ export interface GitHubUser {
 export function getAuthorizationUrl(state: string): string {
   const params = new URLSearchParams({
     client_id: GITHUB_CLIENT_ID,
-    redirect_uri: GITHUB_REDIRECT_URI,
+    redirect_uri: getCallbackUrl(),
     scope: "read:user user:email",
     state,
   });
@@ -40,7 +44,7 @@ export async function exchangeCodeForToken(code: string): Promise<string> {
       client_id: GITHUB_CLIENT_ID,
       client_secret: GITHUB_CLIENT_SECRET,
       code,
-      redirect_uri: GITHUB_REDIRECT_URI,
+      redirect_uri: getCallbackUrl(),
     }),
   });
 

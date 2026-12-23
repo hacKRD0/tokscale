@@ -37,7 +37,19 @@ After approval only, running `./target/debug/tokscale --no-spinner autosubmit en
 - Uploads update complete observed session-day snapshots for one device. Unmentioned rows stay in place and an earlier or smaller observation cannot replace a stored row. If the scanner detects unreadable sources, submission skips that client rather than replacing its stored snapshots from an incomplete scan. Downward corrections, deletions and conflicts between two disjoint partial copies of the same session day require explicit reconciliation; this version does not merge individual events or treat local deletions as instructions to delete remote history.
 - The all-device view counts one copy of each client/session/day. It chooses the copy with the most messages, then deterministically breaks ties by device ID. Filtering by device shows that device's observation and is therefore not additive across copied histories. Account-level synthesized usage without genuine session IDs is device-scoped for Devin Cloud, Factory Cloud and Warp. Subagent links and model variants depend on what the client records; no session title or task inference is used.
 
+## Scheduled uploads from WSL
+
+A systemd user timer stops when WSL shuts down. To keep uploading with no WSL window open, add a Windows scheduled task after `autosubmit enable --interval 15m --week`, using the managed executable path from the `autosubmit` section of `settings.json`:
+
+```sh
+schtasks.exe /Create /F /SC MINUTE /MO 15 /TN "UsageLedger WSL upload" /TR "conhost.exe --headless wsl.exe -d <distro> -u <user> -e /usr/bin/env TOKSCALE_PRIVATE_SYNC_SOURCES=1 <managed-executable> autosubmit run"
+```
+
+Windows skips new tasks on battery power by default, so change that in the task's settings on a laptop. The task runs only while you are signed in to Windows and the machine is awake. Re-run `autosubmit enable` from a newly built binary after CLI changes; pushing to Git updates the dashboard but not installed CLIs.
+
 ## Vercel and Neon
+
+The hosted project is connected to the fork, with `private-analytics` as its production branch. Pushes to that branch deploy the dashboard automatically. Migrations are not run by the deployment, so apply schema changes to the production database before pushing them.
 
 Use the Next.js framework, monorepo root directory `packages/frontend` with access to files outside that directory, Node 24, `bun install --frozen-lockfile`, and `bun run next build`. The repository pins the function region to `iad1` for Neon AWS `us-east-1`. Keep the build environment separate from application data. The deployment does not run database migrations during builds.
 

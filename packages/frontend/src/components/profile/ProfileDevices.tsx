@@ -36,6 +36,8 @@ export interface ProfileDevice {
 export interface ProfileDevicesProps {
   devices: ProfileDevice[];
   className?: string;
+  heading?: string;
+  description?: string;
 }
 
 const DevicesSection = styled.section`
@@ -74,7 +76,7 @@ const LastSubmitted = styled.span`
 `;
 
 /** Compact per-device usage for public profiles. */
-export function ProfileDevices({ devices, className }: ProfileDevicesProps) {
+export function ProfileDevices({ devices, className, heading = "Devices · all-time", description }: ProfileDevicesProps) {
   if (devices.length === 0) return null;
 
   return (
@@ -83,8 +85,9 @@ export function ProfileDevices({ devices, className }: ProfileDevicesProps) {
       aria-labelledby="profile-devices-heading"
     >
       <SectionHeading id="profile-devices-heading">
-        Devices · all-time
+        {heading}
       </SectionHeading>
+      {description && <p>{description}</p>}
 
       <ListCard>
         <ListTable>

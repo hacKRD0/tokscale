@@ -1,14 +1,16 @@
 import type { privateSessionDays } from "@/lib/db";
 import type { ClientType, DailyContribution, TokenBreakdown } from "@/lib/types";
 import type { ModelUsage } from "@/components/profile/types";
+import type { ProfileDevice } from "@/components/profile/ProfileDevices";
 import type { UsageCell } from "./schema";
 
 type SessionDay = typeof privateSessionDays.$inferSelect;
 export type Dimension = "repository" | "worktree" | "session" | "device" | "client" | "provider" | "model" | "variant";
 export const dimensions: Dimension[] = ["repository", "worktree", "session", "device", "client", "provider", "model", "variant"];
 export type Filters = Partial<Record<Dimension, string>> & { descendants: boolean };
-type FlatCell = UsageCell & Pick<SessionDay, "day" | "client" | "session" | "device" | "deviceName">;
+type FlatCell = UsageCell & Pick<SessionDay, "day" | "client" | "session" | "device" | "deviceName" | "observedAt">;
 export type Choice = { value: string; label: string };
+export type WorkspaceChoice = [repository: string, worktree: string, session: string];
 
 const none = "unattributed";
 const zero = (): TokenBreakdown => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
@@ -38,8 +40,8 @@ export function selectCopies(rows: SessionDay[], device?: string): SessionDay[] 
 }
 
 function flatten(rows: SessionDay[]): FlatCell[] {
-  return rows.flatMap(({ cells, day, client, session, device, deviceName }) =>
-    cells.map(cell => ({ ...cell, day, client, session, device, deviceName })));
+  return rows.flatMap(({ cells, day, client, session, device, deviceName, observedAt }) =>
+    cells.map(cell => ({ ...cell, day, client, session, device, deviceName, observedAt })));
 }
 
 function choices(rows: FlatCell[], dimension: Dimension): Choice[] {
@@ -66,6 +68,7 @@ export function buildPrivateReport(
 ) {
   const selected = selectCopies(rows, filters.device);
   const flat = flatten(selected);
+  const deviceCells = flatten(rows);
   const childLinks = new Map<string, Set<string>>();
   for (const row of knownLinks) {
     if (!row.parent) continue;
@@ -84,31 +87,52 @@ export function buildPrivateReport(
     }
   }
 
-  const matches = (row: FlatCell, except?: Dimension) => dimensions.every(dimension => {
+  const matches = (row: FlatCell) => dimensions.every(dimension => {
     const value = filters[dimension];
-    if (!value || dimension === except) return true;
+    if (!value) return true;
     if (dimension === "session") return family.has(row.session);
     return (row[dimension] ?? none) === value;
   });
-  const facets = Object.fromEntries(dimensions.map(dimension => {
-    const population = dimension === "device" ? flatten(rows) : flat;
-    // Keep the repository and worktree pickers independent of narrower selections.
-    const available = dimension === "repository" ? population : dimension === "worktree"
-      ? population.filter(row => !filters.repository || (row.repository ?? none) === filters.repository)
-      : dimension === "session" ? population.filter(row =>
-        (!filters.repository || (row.repository ?? none) === filters.repository) &&
-        (!filters.worktree || (row.worktree ?? none) === filters.worktree))
-      : population.filter(row => matches(row, dimension));
-    return [dimension, choices(available, dimension)];
-  })) as Record<Dimension, Choice[]>;
+  // The controls stage changes locally, so they need choices across the whole
+  // date window, plus repository/worktree/session relationships for drilldown.
+  const facets = Object.fromEntries(dimensions.map(dimension => [dimension, choices(deviceCells, dimension)])) as Record<Dimension, Choice[]>;
+  const workspaceChoices = new Map<string, WorkspaceChoice>();
+  const devices = new Map<string, { device: ProfileDevice; days: Set<string> }>();
+  const deviceLabels = new Map(facets.device.map(device => [device.value, device.label]));
+  for (const row of deviceCells) {
+    const workspace: WorkspaceChoice = [row.repository ?? none, row.worktree ?? none, row.session];
+    workspaceChoices.set(JSON.stringify(workspace), workspace);
+    if (!matches(row)) continue;
+    const entry = devices.get(row.device) ?? { days: new Set<string>(), device: {
+      id: row.device, deviceKey: row.device, displayName: deviceLabels.get(row.device) ?? "Unnamed device",
+      customName: row.deviceName, createdAt: null, lastSubmittedAt: null, firstDay: row.day, lastDay: row.day,
+      totalTokens: 0, totalCost: 0, activeDays: 0, inputTokens: 0, outputTokens: 0,
+    } };
+    const device = entry.device;
+    const observedAt = row.observedAt.toISOString();
+    if (!device.lastSubmittedAt || observedAt > device.lastSubmittedAt) device.lastSubmittedAt = observedAt;
+    if (device.firstDay && row.day < device.firstDay) device.firstDay = row.day;
+    if (device.lastDay && row.day > device.lastDay) device.lastDay = row.day;
+    device.totalTokens += total(row);
+    device.totalCost += amount(row);
+    device.inputTokens += row.input;
+    device.outputTokens += row.output;
+    if (total(row) > 0 || amount(row) > 0) entry.days.add(row.day);
+    device.activeDays = entry.days.size;
+    devices.set(row.device, entry);
+  }
 
   const filtered = flat.filter(row => matches(row));
   const days = new Map<string, DailyContribution>();
   const models = new Map<string, ModelUsage>();
+  const clients = new Set<string>();
+  const providers = new Set<string>();
   const sessions = new Map<string, { session: string; client: string; tokens: number; cost: number }>();
   const tokens = zero();
   const cost = { reported: 0, estimated: 0, unclassified: 0 };
   for (const row of filtered) {
+    clients.add(row.client);
+    providers.add(row.provider);
     add(tokens, row);
     cost.reported += row.reportedCost;
     cost.estimated += row.estimatedCost;
@@ -147,7 +171,9 @@ export function buildPrivateReport(
   }
   const modelUsage = [...models.values()].map(model => ({ ...model, percentage: totalTokens ? 100 * model.tokens / totalTokens : 0 }));
   return {
-    facets, contributions, modelUsage, cost, totalTokens, tokens,
+    facets, contributions, modelUsage, cost, totalTokens, tokens, workspaceChoices: [...workspaceChoices.values()],
+    clients: [...clients].sort(), providers: [...providers].sort(),
+    devices: [...devices.values()].map(entry => entry.device).sort((a, b) => b.totalTokens - a.totalTokens),
     sessionCount: sessions.size,
     subagents: filters.session ? [...sessions.values()].filter(row => row.session !== filters.session) : [],
   };

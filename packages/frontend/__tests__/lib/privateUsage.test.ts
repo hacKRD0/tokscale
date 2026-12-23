@@ -35,6 +35,8 @@ describe("private analytics", () => {
     expect(aggregate.totalTokens).toBe(810);
     expect(aggregate.tokens).toEqual({ input: 600, output: 120, reasoning: 30, cacheRead: 48, cacheWrite: 12 });
     expect(aggregate.cost).toEqual({ reported: 6, estimated: 12, unclassified: 0 });
+    expect(aggregate.devices.map(({ deviceKey, totalTokens, activeDays }) => [deviceKey, totalTokens, activeDays]))
+      .toEqual([["desktop", 675, 1], ["laptop", 405, 1]]);
     expect(buildPrivateReport(rows, { ...filters, device: "laptop" }).totalTokens).toBe(405);
   });
 
@@ -44,6 +46,7 @@ describe("private analytics", () => {
     expect(buildPrivateReport(rows, selection).subagents.map(row => row.session)).toEqual([hash("2")]);
     expect(buildPrivateReport(rows, { ...selection, descendants: false }).totalTokens).toBe(405);
     expect(buildPrivateReport(rows, { ...selection, worktree: hash("c") }).totalTokens).toBe(270);
+    expect(buildPrivateReport(rows, { ...selection, worktree: hash("c") }).devices.map(device => device.deviceKey)).toEqual(["desktop"]);
     expect(buildPrivateReport(rows, { descendants: false, repository: "unattributed" }).totalTokens).toBe(135);
   });
 

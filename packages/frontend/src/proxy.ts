@@ -4,10 +4,7 @@ import type { NextRequest } from "next/server";
 // Keep the upstream public site in source, but expose only the private app's
 // entry points. Data routes still validate the authenticated owner themselves.
 const routes = new Set([
-  "/", "/device", "/api/auth/github", "/api/auth/github/callback",
-  "/api/auth/logout", "/api/auth/session", "/api/auth/token",
-  "/api/auth/device", "/api/auth/device/authorize", "/api/auth/device/poll",
-  "/api/private/submit",
+  "/", "/api/auth/login", "/api/auth/logout", "/api/auth/token", "/api/private/submit",
 ]);
 
 export function proxy(request: NextRequest) {

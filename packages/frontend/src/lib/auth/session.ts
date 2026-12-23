@@ -7,6 +7,11 @@ import { isOwner, ownerGitHubId } from "./owner";
 
 const SESSION_COOKIE_NAME = "tt_session";
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const VIEWER_COOKIE_NAME = "usage_ledger_viewer";
+
+function sessionKey(token: string, namespace?: string) {
+  return hashToken(namespace ? `viewer:${namespace}:${token}` : token);
+}
 
 export interface SessionUser {
   id: string;
@@ -30,15 +35,15 @@ export interface SessionUser {
  * Get current session from request cookies.
  * Returns null if no valid session exists.
  */
-export async function getSession(): Promise<SessionUser | null> {
+export async function getSession(namespace?: string): Promise<SessionUser | null> {
   const cookieStore = await cookies();
-  const sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  const sessionToken = cookieStore.get(namespace ? VIEWER_COOKIE_NAME : SESSION_COOKIE_NAME)?.value;
 
   if (!sessionToken) {
     return null;
   }
 
-  const sessionTokenHash = hashToken(sessionToken);
+  const sessionTokenHash = sessionKey(sessionToken, namespace);
 
   const result = await db
     .select({
@@ -76,10 +81,10 @@ export async function getSession(): Promise<SessionUser | null> {
  */
 export async function createSession(
   userId: string,
-  options: { source?: "web" | "cli"; userAgent?: string } = {}
+  options: { source?: "web" | "cli"; userAgent?: string; namespace?: string } = {}
 ): Promise<string> {
   const token = generateRandomString(64);
-  const tokenHash = hashToken(token);
+  const tokenHash = sessionKey(token, options.namespace);
   const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
 
   await db.insert(sessions).values({
@@ -96,10 +101,10 @@ export async function createSession(
 /**
  * Set session cookie.
  */
-export async function setSessionCookie(token: string): Promise<void> {
+export async function setSessionCookie(token: string, namespace?: string): Promise<void> {
   const cookieStore = await cookies();
 
-  cookieStore.set(SESSION_COOKIE_NAME, token, {
+  cookieStore.set(namespace ? VIEWER_COOKIE_NAME : SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -111,15 +116,16 @@ export async function setSessionCookie(token: string): Promise<void> {
 /**
  * Clear session cookie and delete session from database.
  */
-export async function clearSession(): Promise<void> {
+export async function clearSession(namespace?: string): Promise<void> {
   const cookieStore = await cookies();
-  const sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  const name = namespace ? VIEWER_COOKIE_NAME : SESSION_COOKIE_NAME;
+  const sessionToken = cookieStore.get(name)?.value;
 
   if (sessionToken) {
-    await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(sessionToken)));
+    await db.delete(sessions).where(eq(sessions.tokenHash, sessionKey(sessionToken, namespace)));
   }
 
-  cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.delete(name);
 }
 
 /**

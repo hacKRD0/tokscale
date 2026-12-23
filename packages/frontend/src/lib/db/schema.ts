@@ -38,6 +38,12 @@ export const privateSessionDays = pgTable("private_session_days", {
   primaryKey({ columns: [t.userId, t.day, t.client, t.session, t.device] }),
 ]);
 
+export const privateLoginLimit = pgTable("private_login_limit", {
+  key: text("key").primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  attempts: integer("attempts").notNull(),
+});
+
 // ============================================================================
 // USERS
 // ============================================================================

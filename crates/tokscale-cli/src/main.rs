@@ -6250,7 +6250,7 @@ fn run_login_command(token: Option<String>) -> Result<()> {
     rt.block_on(async {
         match token {
             Some(token) => auth::login_with_token(&token).await,
-            None => auth::login().await,
+            None => anyhow::bail!("Usage Ledger CLI uploads require a separate device token. Use `tokscale login --token` with an operator-issued token, or set TOKSCALE_API_TOKEN."),
         }
     })
 }

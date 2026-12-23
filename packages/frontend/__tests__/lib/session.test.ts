@@ -164,6 +164,15 @@ describe("browser sessions", () => {
     expect(hashToken).toHaveBeenCalledWith("plain_session_token");
   });
 
+  it("binds a viewer session to the password configuration and separate cookie", async () => {
+    const token = await createSession("user-1", { namespace: "current-config" });
+    expect(hashToken).toHaveBeenCalledWith("viewer:current-config:plain_session_token");
+    mockState.cookieStore.get.mockImplementation((name) => name === "tt_session" ? { value: token } : undefined);
+    expect(await getSession("current-config")).toBeNull();
+    expect(mockState.db.select).not.toHaveBeenCalled();
+    expect(mockState.cookieStore.get).toHaveBeenCalledWith("usage_ledger_viewer");
+  });
+
   it("looks up cookie sessions by hashing the plaintext cookie value", async () => {
     mockState.cookieStore.get.mockReturnValue({ value: "plain_cookie_token" });
     mockState.pushSelectResult([

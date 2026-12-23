@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ProfileContributionGraph, ProfileModels, ProfileUsageChart, TokenBreakdown } from "@/components/profile";
 import { dimensions, type buildPrivateReport, type Choice, type Dimension, type Filters } from "@/lib/privateUsage/report";
 import { formatCurrency } from "@/lib/utils";
 import { useSettings } from "@/lib/useSettings";
+import { Select } from "@/components/ui/Select";
 import styles from "./usage.module.css";
 
 const labels: Record<Dimension, string> = {
@@ -14,30 +15,37 @@ const labels: Record<Dimension, string> = {
   client: "Client", provider: "Provider", model: "Model", variant: "Variant",
 };
 
-function Filter({ label, options, value, onChange }: {
-  label: string; options: Choice[]; value: string; onChange: (value: string) => void;
+function Filter({ label, options, value, disabled, onChange }: {
+  label: string; options: Choice[]; value: string; disabled: boolean; onChange: (value: string) => void;
 }) {
   const id = useId();
-  const selected = options.find(option => option.value === value)?.label ?? (value ? `Selected · ${value.slice(0, 10)}` : "");
-  const [text, setText] = useState(selected);
-  return <label>{label}
-    <input type="search" list={id} placeholder={`All ${label.toLowerCase()}s`} value={text}
-      onChange={event => {
-        const entry = event.currentTarget.value;
-        setText(entry);
-        const choice = options.find(option => option.label === entry);
-        event.currentTarget.setCustomValidity(entry && !choice ? "Choose a matching option or clear the field." : "");
-        if (!entry || choice) onChange(choice?.value ?? "");
-      }} />
-    <datalist id={id}>{options.map(option => <option key={option.value} value={option.label} />)}</datalist>
-  </label>;
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const allLabel = label === "Repository" ? "All repositories" : `All ${label.toLowerCase()}s`;
+  const shown = options.filter(option => option.label.toLowerCase().includes(query.trim().toLowerCase()));
+  return <div className={styles.filter}>
+    <div className={styles.filterHeading}>
+      <label htmlFor={id}>{label}</label>
+      {options.length > 10 && <button type="button" className={styles.searchToggle} aria-expanded={searching}
+        aria-label={`Search ${label.toLowerCase()}`} onClick={() => {
+          setSearching(!searching);
+          setQuery("");
+        }}>Search</button>}
+    </div>
+    {searching && <input type="search" aria-label={`Search ${label.toLowerCase()} choices`}
+      value={query} onChange={event => setQuery(event.currentTarget.value)} />}
+    <Select id={id} aria-label={label} value={value} disabled={disabled} className={styles.select}
+      placeholder={options.find(option => option.value === value)?.label ?? "Selected"}
+      options={[{ value: "", label: allLabel }, ...shown]}
+      onChange={next => { setQuery(""); setSearching(false); onChange(next); }} />
+  </div>;
 }
 
 export function UsageDashboard({ report, filters, from, to }: {
   report: ReturnType<typeof buildPrivateReport>; filters: Filters; from?: string; to?: string;
 }) {
   const router = useRouter();
-  const [draft, setDraft] = useState(filters);
+  const [pending, startTransition] = useTransition();
   const [view, setView] = useState<"2d" | "3d">("2d");
   const { paletteName, setPalette } = useSettings();
   const href = (next: Filters, start?: string, end?: string) => {
@@ -58,12 +66,11 @@ export function UsageDashboard({ report, filters, from, to }: {
     url.searchParams.set("range", range);
     return `${url.pathname}${url.search}`;
   };
+  function apply(next: Filters, start = from, end = to) {
+    startTransition(() => router.push(href(next, start, end), { scroll: false }));
+  }
   return <div className={styles.stack}>
-    <form className={styles.panel} onSubmit={event => {
-      event.preventDefault();
-      const dates = new FormData(event.currentTarget);
-      router.push(href(draft, String(dates.get("from") ?? ""), String(dates.get("to") ?? "")));
-    }}>
+    <section className={styles.panel} aria-busy={pending}>
       <h2>Usage filters</h2>
       <nav className={styles.actions} aria-label="Date range presets">
         <a href={rangeHref("today")}>Today</a><a href={rangeHref("week")}>Last 7 days</a>
@@ -71,27 +78,33 @@ export function UsageDashboard({ report, filters, from, to }: {
       </nav>
       <div className={styles.filters}>
         {dimensions.map(dimension => <Filter key={JSON.stringify([
-          dimension, dimension === "session" || dimension === "worktree" ? draft.repository : null,
-          dimension === "session" ? draft.worktree : null,
+          dimension, dimension === "session" || dimension === "worktree" ? filters.repository : null,
+          dimension === "session" ? filters.worktree : null,
         ])}
-          label={labels[dimension]} options={report.facets[dimension]} value={draft[dimension] ?? ""}
-          onChange={value => setDraft(current => {
-            const next = { ...current, [dimension]: value };
+          label={labels[dimension]} options={report.facets[dimension]} value={filters[dimension] ?? ""}
+          disabled={pending} onChange={value => {
+            const next = { ...filters, [dimension]: value };
             if (dimension === "repository") delete next.worktree;
             if (dimension === "repository" || dimension === "worktree") delete next.session;
-            return next;
-          })} />)}
-        <label>From (UTC)<input type="date" name="from" defaultValue={from} /></label>
-        <label>Through (UTC)<input type="date" name="to" defaultValue={to} /></label>
+            apply(next);
+          }} />)}
       </div>
       <div className={styles.actions}>
-        <label><input type="checkbox" checked={draft.descendants} onChange={event => {
-          const descendants = event.currentTarget.checked;
-          setDraft(current => ({ ...current, descendants }));
-        }} /> Include subagents of selected session</label>
-        <button type="submit">Apply filters</button><Link href="/" prefetch={false}>Reset filters</Link>
+        <label><input type="checkbox" checked={filters.descendants} disabled={pending}
+          onChange={event => apply({ ...filters, descendants: event.currentTarget.checked })} /> Include subagents of selected session</label>
+        <Link href="/" prefetch={false}>Reset filters</Link>
       </div>
-    </form>
+      <form className={styles.actions} key={`${from}:${to}`} onSubmit={event => {
+        event.preventDefault();
+        const dates = new FormData(event.currentTarget);
+        apply(filters, String(dates.get("from") ?? ""), String(dates.get("to") ?? ""));
+      }}>
+        <label>From (UTC) <input type="date" name="from" defaultValue={from} /></label>
+        <label>Through (UTC) <input type="date" name="to" defaultValue={to} /></label>
+        <button type="submit" disabled={pending}>Apply dates</button>
+      </form>
+      <span role="status">{pending ? "Updating usage…" : ""}</span>
+    </section>
     <section className={`${styles.panel} ${styles.totals}`} aria-label="Filtered totals">
       <div>Tokens<strong data-testid="total-tokens">{stats.totalTokens.toLocaleString("en-US")}</strong></div>
       <div>Sessions<strong>{stats.sessionCount}</strong></div>

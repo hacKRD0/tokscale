@@ -1,6 +1,6 @@
 # Usage Ledger
 
-Usage Ledger is a private dashboard based on Tokscale. It uses Tokscale's Rust collectors, pricing, Next.js charts, GitHub device flow and Drizzle migrations. The frontend is AGPL-3.0-only, the CLI and core remain MIT, and the original notices and content licenses are retained. See [frontend licensing](../packages/frontend/LICENSING.md) and [trademarks](../TRADEMARKS.md).
+Usage Ledger is a private dashboard based on Tokscale. It uses Tokscale's Rust collectors, pricing, Next.js charts, CLI tokens and Drizzle migrations. One shared username and password grants read-only access to the configured owner's metrics. There is no signup or GitHub sign-in. The frontend is AGPL-3.0-only, the CLI and core remain MIT, and the original notices and content licenses are retained. See [frontend licensing](../packages/frontend/LICENSING.md) and [trademarks](../TRADEMARKS.md).
 
 ## Local setup
 
@@ -11,17 +11,18 @@ bun install --frozen-lockfile
 cargo build --locked -p tokscale-cli --bin tokscale
 cd packages/frontend
 export APP_URL=http://127.0.0.1:3107
-export OWNER_GITHUB_ID=<numeric-github-account-id>
-# Set DATABASE_URL, GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET locally.
+export LEDGER_OWNER_ID=<numeric-data-owner-key>
+# Set DATABASE_URL, LEDGER_VIEWER_USERNAME and LEDGER_VIEWER_PASSWORD_HASH.
 bun run db:migrate
+bun scripts/ledger-auth.ts create-owner
 bun run dev --hostname 127.0.0.1 --port 3107
 ```
 
-Register the GitHub callback at `${APP_URL}/api/auth/github/callback`. From the checkout root use the built binary, not the npm release, to connect:
+Use your existing `OWNER_GITHUB_ID` value as `LEDGER_OWNER_ID` to keep previously submitted data and tokens. On a fresh database choose an unused positive integer; there is no associated GitHub account. Generate the password hash by piping your password to `bun scripts/ledger-auth.ts hash-password` from `packages/frontend`. Keep the hash server-side. Changing the username or replacing the hash invalidates existing viewer sessions. The shared username/password cannot issue CLI tokens. The operator can run `bun scripts/ledger-auth.ts issue-token 'My laptop'` from `packages/frontend`; keep that output private. From the checkout root use the built binary, not the npm release, to connect:
 
 ```sh
 export TOKSCALE_API_URL=http://127.0.0.1:3107
-./target/debug/tokscale --no-spinner login
+# Set TOKSCALE_API_TOKEN securely, or save the token with `tokscale login --token`.
 ./target/debug/tokscale --no-spinner submit -c opencode --month
 ```
 
@@ -40,8 +41,8 @@ After approval only, running `./target/debug/tokscale --no-spinner autosubmit en
 
 Use the Next.js framework, monorepo root directory `packages/frontend` with access to files outside that directory, Node 24, `bun install --frozen-lockfile`, and `bun run next build`. The repository pins the function region to `iad1` for Neon AWS `us-east-1`. Keep the build environment separate from application data. The deployment does not run database migrations during builds.
 
-Set `DATABASE_URL` to the **pooled** Neon URL for the target app environment. Set `DATABASE_URL_UNPOOLED` locally or in a migration job, then run `bun run db:migrate` from `packages/frontend` against that direct endpoint before promoting the app. Use distinct databases or Neon branches for dev/preview and production. Keep `GITHUB_CLIENT_SECRET` and database credentials in encrypted environment variables. Set `APP_URL` to the exact HTTPS application origin and `OWNER_GITHUB_ID` to the verified numeric owner ID. Use a separate GitHub OAuth app for the local callback.
+Set `DATABASE_URL` to the **pooled** Neon URL for the target app environment. Set `DATABASE_URL_UNPOOLED` locally or in a migration job, then run `bun run db:migrate` from `packages/frontend` against that direct endpoint before promoting the app. Use distinct databases or Neon branches for dev/preview and production. Keep the viewer password hash and database credentials in encrypted environment variables. Set `APP_URL` to the exact HTTPS application origin, `LEDGER_OWNER_ID` to the numeric data owner key, and `LEDGER_VIEWER_USERNAME` and `LEDGER_VIEWER_PASSWORD_HASH` to the single shared login configuration.
 
-Use Vercel Authentication with **All Deployments** to cover previews, generated URLs and production domains. The application separately requires the owner's GitHub session or owner-issued CLI token. When platform protection covers CLI routes, configure a machine access policy before enabling the scheduler. Do not disable protection for convenience.
+With Vercel Authentication set to **All Deployments**, invited viewers must pass both the Vercel gate and the app's shared login. If viewers should use only the app login on a production origin, choose that change to platform protection explicitly before sharing it. When platform protection covers CLI routes, configure a machine access policy before enabling the scheduler.
 
 The receiver caps each JSON request at 3 MB, below Vercel Functions' 4.5 MB body limit. The CLI sends bounded replayable batches. On the Vercel Hobby and Neon Free plans, verify usage remains within the current allowances; a 15-minute client schedule represents up to 2,880 runs per 30 days per continuously running device, with potentially multiple requests per run. Initial backfills should be verified separately from recurring scans. Neither subscription billing nor external telemetry is required by the private dashboard.

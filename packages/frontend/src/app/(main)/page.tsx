@@ -1,4 +1,5 @@
 import { getSession } from "@/lib/auth/session";
+import { viewerCredentials } from "@/lib/auth/viewerPassword";
 import { buildPrivateReport, dimensions, type Filters } from "@/lib/privateUsage/report";
 import { readPrivateUsage, readSessionLinks } from "@/lib/privateUsage/store";
 import { usageDay } from "@/lib/privateUsage/schema";
@@ -15,12 +16,23 @@ function day(value: string | string[] | undefined) {
 export default async function Page({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const owner = await getSession();
+  const params = await searchParams;
+  const config = viewerCredentials();
+  const owner = config ? await getSession(config.namespace) : null;
   const heading = <><h1>Usage Ledger</h1><p>Private development analytics based on Tokscale. <a href="https://github.com/hacKRD0/tokscale/tree/private-analytics" rel="noreferrer">Source code</a></p></>;
   if (!owner) {
-    return <main className={styles.shell}>{heading}<a href="/api/auth/github">Sign in with GitHub</a></main>;
+    return <main className={styles.shell}>{heading}
+      <form className={`${styles.panel} ${styles.login}`} method="post" action="/api/auth/login">
+        <h2>Sign in</h2>
+        {params.login === "invalid" && <p role="alert">Incorrect username or password.</p>}
+        {params.login === "limited" && <p role="alert">Too many sign-in attempts. Try again in a minute.</p>}
+        {!config && <p>Viewer login has not been configured yet.</p>}
+        <label>Username<input name="username" autoComplete="username" maxLength={64} required /></label>
+        <label>Password<input name="password" type="password" autoComplete="current-password" maxLength={1024} required /></label>
+        <button type="submit" disabled={!config}>Sign in</button>
+      </form>
+    </main>;
   }
-  const params = await searchParams;
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
   const offset = params.range === "today" ? 0 : params.range === "week" ? 6 : 29;
@@ -42,9 +54,8 @@ export default async function Page({ searchParams }: {
   return <main className={styles.shell}>
     <header className={styles.header}>
       <div>{heading}</div>
-      <a href="/device">Connect CLI</a>
       <form method="post" action="/api/auth/logout"><button type="submit">Sign out</button></form>
     </header>
-    <UsageDashboard key={JSON.stringify([filters, from, to])} report={report} filters={filters} from={from} to={to} />
+    <UsageDashboard report={report} filters={filters} from={from} to={to} />
   </main>;
 }

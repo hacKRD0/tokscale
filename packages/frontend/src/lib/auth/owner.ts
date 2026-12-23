@@ -1,8 +1,10 @@
 export function ownerGitHubId(): number | null {
-  const value = process.env.OWNER_GITHUB_ID;
+  // This is the existing data owner's key in users.github_id. Password
+  // authentication never contacts GitHub or depends on a GitHub account.
+  const value = process.env.LEDGER_OWNER_ID ?? process.env.OWNER_GITHUB_ID;
   if (!value || !/^\d+$/.test(value)) return null;
   const id = Number(value);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
+  return Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647 ? id : null;
 }
 
 export function isOwner(githubId: number | null): boolean {

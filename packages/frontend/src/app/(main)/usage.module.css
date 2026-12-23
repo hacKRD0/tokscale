@@ -54,10 +54,10 @@
   .dashboard { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
 }
 .details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: .75rem; }
-.details dt, .metadata dt { color: var(--service-text-muted); }
+.details dt { color: var(--service-text-muted); }
 .details dd { overflow-wrap: anywhere; }
-.metadata { display: grid; gap: .5rem; margin-top: .85rem; }
-.metadata dd { display: flex; flex-wrap: wrap; gap: .3rem; }
-.metadata dd span { background: var(--service-surface-muted); border: 1px solid var(--service-border); border-radius: 5px; padding: .12rem .35rem; overflow-wrap: anywhere; }
+.insights { container-type: inline-size; padding: 0; }
+.insights > h2, .insights > .details { margin: 0; padding: .85rem 1rem; }
+.modelsLink { color: #94bdff; padding: 0; text-decoration: underline; }
 .subagents { list-style: none; padding: 0; }
 .subagents li { padding-block: .5rem; border-bottom: 1px solid var(--service-border); }

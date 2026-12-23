@@ -15,6 +15,7 @@ import { Select } from "@/components/ui/Select";
 import { PROFILE_PERIODS, PROFILE_PERIOD_LABELS, type ProfilePeriod } from "@/lib/reportingPeriods";
 import { parseProfileCustomRange } from "@/lib/profileCustomRange";
 import { formatDateRange } from "@/components/explore/format";
+import { ProfileMetadataList } from "@/components/profile/ProfileMetadataList";
 import styles from "./usage.module.css";
 
 const labels: Record<Dimension, string> = {
@@ -189,28 +190,29 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
       {report.contributions.length === 0 && <p>No usage matches your filters.</p>}
       <div className={styles.dashboard}>
         <div className={styles.column}>
+          {breakdown && <ProfileContributionBreakdown day={breakdown} id={breakdownId} paletteName={paletteName} />}
           <ProfileContributionGraph contributions={report.contributions} rangeStart={chartStart} rangeEnd={chartEnd}
             view={view} onViewChange={setView} paletteName={paletteName} onPaletteChange={setPalette}
             breakdownId={breakdownId} selectedDate={activeDate} onSelectedDateChange={setSelectedDay}
             persistentSelection showBreakdown={false} />
-          {breakdown && <ProfileContributionBreakdown day={breakdown} id={breakdownId} paletteName={paletteName} />}
         </div>
         <div className={styles.column}>
+          <TokenBreakdown stats={stats} />
           <ProfileUsageChart contributions={report.contributions} rangeStart={chartStart} rangeEnd={chartEnd}
             description="Filtered model usage by provider. The cost view includes source-reported and estimated amounts." />
-          <section className={styles.panel}><h2>Usage details</h2>
+          <section className={`${styles.panel} ${styles.insights}`}><h2>Usage details</h2>
             <dl className={styles.details}>
-              <div><dt>Favorite model</dt><dd>{favorite ? <ModelIdentity model={favorite.model} wrapOnMobile /> : "—"}</dd></div>
-              <div><dt>Models</dt><dd>{report.modelUsage.length.toLocaleString("en-US")}</dd></div>
+              <div><dt>Top model by tokens</dt><dd>{favorite ? <ModelIdentity model={favorite.model} wrapOnMobile /> : "—"}</dd></div>
+              <div><dt>Models</dt><dd><button type="button" className={styles.modelsLink} onClick={() => {
+                setTab("models");
+                document.getElementById("tab-models")?.focus();
+              }}>View all {report.modelUsage.length.toLocaleString("en-US")}</button></dd></div>
               <div><dt>Active days</dt><dd>{stats.activeDays.toLocaleString("en-US")}</dd></div>
               <div><dt>Devices</dt><dd>{report.devices.length.toLocaleString("en-US")}</dd></div>
             </dl>
-            {report.clients.length > 0 && <dl className={styles.metadata}>
-              <div><dt>Clients</dt><dd>{report.clients.map(client => <span key={client}>{client}</span>)}</dd></div>
-              <div><dt>Providers</dt><dd>{report.providers.map(provider => <span key={provider}>{provider}</span>)}</dd></div>
-            </dl>}
+            {report.clients.length > 0 && <ProfileMetadataList label="Clients" items={report.clients} />}
+            {report.providers.length > 0 && <ProfileMetadataList label="Providers" items={report.providers} />}
           </section>
-          <TokenBreakdown stats={stats} />
         </div>
       </div>
     {filters.session && <section className={styles.panel}>

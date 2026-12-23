@@ -43,6 +43,15 @@ afterEach(() => {
 });
 
 describe("ProfileUsageChart", () => {
+  it("shows a daily point without hover for a single-day range", async () => {
+    const day = "2026-01-03";
+    const { container } = render(
+      <ProfileUsageChart contributions={[contribution(day, 30)]} rangeStart={day} rangeEnd={day} />,
+    );
+    expect(screen.getByRole("combobox", { name: "Usage display" }).textContent).toContain("Daily");
+    await waitFor(() => expect(container.querySelector("[data-profile-usage-point]")).not.toBeNull());
+  });
+
   it("renders an unset preference in chronological order", () => {
     const markup = renderToStaticMarkup(
       <ProfileUsageChart

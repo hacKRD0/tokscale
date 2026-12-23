@@ -4,8 +4,9 @@ import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  getContributionDayForDate, ModelIdentity, ProfileContributionBreakdown, ProfileContributionGraph,
-  ProfileDevices, ProfileModels, ProfileTabBar, ProfileUsageChart, TokenBreakdown, type ProfileTab,
+  DEFAULT_MODEL_RANK_BY, getContributionDayForDate, getFavoriteModel, ModelIdentity, ModelRankToggle,
+  ProfileContributionBreakdown, ProfileContributionGraph, ProfileDevices, ProfileModels, ProfileTabBar,
+  ProfileUsageChart, TokenBreakdown, type ModelRankBy, type ProfileTab,
 } from "@/components/profile";
 import { DateInput, DateSeparator } from "@/components/leaderboard/RankingUI";
 import { dimensions, type buildPrivateReport, type Choice, type Dimension, type Filters } from "@/lib/privateUsage/report";
@@ -16,6 +17,7 @@ import { PROFILE_PERIODS, PROFILE_PERIOD_LABELS, type ProfilePeriod } from "@/li
 import { parseProfileCustomRange } from "@/lib/profileCustomRange";
 import { formatDateRange } from "@/components/explore/format";
 import { ProfileMetadataList } from "@/components/profile/ProfileMetadataList";
+import type { DailyContribution } from "@/lib/types";
 import styles from "./usage.module.css";
 
 const labels: Record<Dimension, string> = {
@@ -57,25 +59,29 @@ function Filter({ label, options, value, disabled, onChange }: {
 
 interface UsageDashboardProps {
   report: ReturnType<typeof buildPrivateReport>; filters: Filters; period: Period; from?: string; to?: string; today: string;
+  breakdownDate?: string; outsideContribution?: DailyContribution;
 }
 
 export function UsageDashboard(props: UsageDashboardProps) {
   const [tab, setTab] = useState<ProfileTab>("activity");
   const [view, setView] = useState<"2d" | "3d">("2d");
+  const [rankBy, setRankBy] = useState<ModelRankBy>(DEFAULT_MODEL_RANK_BY);
   const [advanced, setAdvanced] = useState(false);
   const { period, from, to } = props;
   return <DashboardContent key={JSON.stringify([period, from, to])} {...props}
-    tab={tab} setTab={setTab} view={view} setView={setView} advanced={advanced} setAdvanced={setAdvanced} />;
+    tab={tab} setTab={setTab} view={view} setView={setView} advanced={advanced} setAdvanced={setAdvanced}
+    rankBy={rankBy} setRankBy={setRankBy} />;
 }
 
-function DashboardContent({ report, filters, period, from, to, today, tab, setTab, view, setView, advanced, setAdvanced }: UsageDashboardProps & {
+function DashboardContent({ report, filters, period, from, to, today, breakdownDate, outsideContribution,
+  tab, setTab, view, setView, advanced, setAdvanced, rankBy, setRankBy }: UsageDashboardProps & {
   tab: ProfileTab; setTab: (tab: ProfileTab) => void;
   view: "2d" | "3d"; setView: (view: "2d" | "3d") => void;
   advanced: boolean; setAdvanced: (open: boolean) => void;
+  rankBy: ModelRankBy; setRankBy: (metric: ModelRankBy) => void;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [customOpen, setCustomOpen] = useState(period === "custom");
   const [start, setStart] = useState(from ?? "");
   const [end, setEnd] = useState(to ?? "");
@@ -91,17 +97,18 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
     if (!filters.worktree || worktree === filters.worktree) sessions.add(session);
   }
   const { paletteName, setPalette } = useSettings();
-  const href = (next: Filters, range: Period, start?: string, end?: string) => {
+  const href = (next: Filters, range: Period, start?: string, end?: string, detail = breakdownDate) => {
     const params = new URLSearchParams({ range, descendants: next.descendants ? "1" : "0" });
     if (range === "custom" && start && end) {
       params.set("from", start);
       params.set("to", end);
     }
+    if (detail) params.set("breakdown", detail);
     for (const dimension of dimensions) if (next[dimension]) params.set(dimension, next[dimension]!);
     return `/?${params}`;
   };
-  function navigate(next: Filters, range = period, start = from, end = to) {
-    startTransition(() => router.push(href(next, range, start, end), { scroll: false }));
+  function navigate(next: Filters, range = period, start = from, end = to, detail = breakdownDate) {
+    startTransition(() => router.push(href(next, range, start, end, detail), { scroll: false }));
   }
   function renderFilter(dimension: Dimension) {
     const options = dimension === "worktree" ? report.facets.worktree.filter(option => worktrees.has(option.value)) :
@@ -121,12 +128,11 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
   const yearStart = new Date(`${chartEnd}T00:00:00Z`);
   yearStart.setUTCDate(yearStart.getUTCDate() - 364);
   const chartStart = from ?? yearStart.toISOString().slice(0, 10);
-  const activeDate = selectedDay && selectedDay >= chartStart && selectedDay <= chartEnd ? selectedDay : latest ?? chartEnd;
-  const breakdown = getContributionDayForDate(report.contributions, activeDate);
+  const activeDate = breakdownDate ?? latest ?? chartEnd;
+  const breakdown = outsideContribution ?? getContributionDayForDate(report.contributions, activeDate);
+  const chartSelectedDate = activeDate >= chartStart && activeDate <= chartEnd ? activeDate : null;
   const breakdownId = useId();
-  const favorite = report.modelUsage.reduce<(typeof report.modelUsage)[number] | undefined>(
-    (best, model) => !best || model.tokens > best.tokens ? model : best, undefined,
-  );
+  const favorite = getFavoriteModel(report.modelUsage, rankBy);
   const stats = {
     totalTokens: report.totalTokens, totalCost: report.cost.reported + report.cost.estimated + report.cost.unclassified,
     inputTokens: report.tokens.input, outputTokens: report.tokens.output, reasoningTokens: report.tokens.reasoning,
@@ -176,7 +182,7 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
           setCustomOpen(false);
           setStart(from ?? "");
           setEnd(to ?? "");
-          navigate({ descendants: true }, "month");
+          navigate({ descendants: true }, "month", undefined, undefined, "");
         }}>Reset</button>
       </div>
       {advanced && <div id={advancedId} className={styles.advanced}>
@@ -190,25 +196,37 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
       {report.contributions.length === 0 && <p>No usage matches your filters.</p>}
       <div className={styles.dashboard}>
         <div className={styles.column}>
-          {breakdown && <ProfileContributionBreakdown day={breakdown} id={breakdownId} paletteName={paletteName} />}
+          {breakdown && <ProfileContributionBreakdown day={breakdown} id={breakdownId} paletteName={paletteName}
+            headerControls={<label className={styles.breakdownDate}>Breakdown date (UTC)
+              <DateInput type="date" value={activeDate} max={today} onChange={event => {
+                const date = event.currentTarget.value;
+                if (date && date <= today) navigate(filters, period, from, to, date);
+              }} />
+              {chartSelectedDate === null && <span>Outside the chart range</span>}
+            </label>} />}
           <ProfileContributionGraph contributions={report.contributions} rangeStart={chartStart} rangeEnd={chartEnd}
             view={view} onViewChange={setView} paletteName={paletteName} onPaletteChange={setPalette}
-            breakdownId={breakdownId} selectedDate={activeDate} onSelectedDateChange={setSelectedDay}
+            breakdownId={breakdownId} selectedDate={chartSelectedDate} onSelectedDateChange={date => {
+              if (date) navigate(filters, period, from, to, date);
+            }}
             persistentSelection showBreakdown={false} />
         </div>
         <div className={styles.column}>
           <TokenBreakdown stats={stats} />
           <ProfileUsageChart contributions={report.contributions} rangeStart={chartStart} rangeEnd={chartEnd}
             description="Filtered model usage by provider. The cost view includes source-reported and estimated amounts." />
-          <section className={`${styles.panel} ${styles.insights}`}><h2>Usage details</h2>
+          <section className={`${styles.panel} ${styles.insights}`}>
+            <div className={styles.insightsHeading}><h2>Usage details</h2>
+              <ModelRankToggle label="Rank by" ariaLabel="Rank top model by" value={rankBy} onChange={setRankBy} />
+            </div>
             <dl className={styles.details}>
-              <div><dt>Top model by tokens</dt><dd>{favorite ? <ModelIdentity model={favorite.model} wrapOnMobile /> : "—"}</dd></div>
-              <div><dt>Models</dt><dd><button type="button" className={styles.modelsLink} onClick={() => {
-                setTab("models");
-                document.getElementById("tab-models")?.focus();
-              }}>View all {report.modelUsage.length.toLocaleString("en-US")}</button></dd></div>
-              <div><dt>Active days</dt><dd>{stats.activeDays.toLocaleString("en-US")}</dd></div>
-              <div><dt>Devices</dt><dd>{report.devices.length.toLocaleString("en-US")}</dd></div>
+              <div><dt>Top model · selected range</dt><dd>{favorite ? <>
+                <ModelIdentity model={favorite.model} wrapOnMobile emphasize />
+                <span className={styles.rankMeta}>
+                  {rankBy === "cost" ? formatCurrency(favorite.cost) : `${formatTokenCount(favorite.tokens)} tokens`}
+                  {favorite.share !== null && ` · ${favorite.share.toFixed(1)}%`}
+                </span>
+              </> : "—"}</dd></div>
             </dl>
             {report.clients.length > 0 && <ProfileMetadataList label="Clients" items={report.clients} />}
             {report.providers.length > 0 && <ProfileMetadataList label="Providers" items={report.providers} />}
@@ -225,7 +243,8 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
       <ProfileDevices devices={report.devices} heading="Devices · filtered usage"
         description="Per-device totals include any copied history on that device and may add up to more than the combined total." />
     </section> : <section role="tabpanel" id="tabpanel-models" aria-labelledby="tab-models" className={styles.panel}>
-      <ProfileModels models={report.modelUsage.map(model => model.model)} modelUsage={report.modelUsage} />
+      <ProfileModels models={report.modelUsage.map(model => model.model)} modelUsage={report.modelUsage}
+        rankBy={rankBy} onRankByChange={setRankBy} />
     </section>}
   </div>;
 }

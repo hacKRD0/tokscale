@@ -11,6 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import styled, { css } from "styled-components";
 import { SourceLogo } from "@/components/SourceLogo";
@@ -131,6 +132,7 @@ export interface ContributionClientDetail {
 export interface ProfileContributionBreakdownProps {
   className?: string;
   day: DailyContribution;
+  headerControls?: ReactNode;
   id: string;
   onClose?: () => void;
   paletteName?: ColorPaletteName;
@@ -1497,6 +1499,7 @@ const DetailPanel = styled.section<{ $standalone: boolean }>`
 
 const DetailHeader = styled.header`
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
@@ -1855,6 +1858,7 @@ function ContributionDayTooltip({ day }: { day: DailyContribution }) {
 function ContributionDayBreakdown({
   className,
   day,
+  headerControls,
   id,
   onClose,
   palette,
@@ -1862,6 +1866,7 @@ function ContributionDayBreakdown({
 }: {
   className?: string;
   day: DailyContribution;
+  headerControls?: ReactNode;
   id: string;
   onClose?: () => void;
   palette: GraphColorPalette;
@@ -1883,6 +1888,7 @@ function ContributionDayBreakdown({
           <DetailEyebrow as="div">Day Breakdown</DetailEyebrow>
           <DetailTitle id={headingId}>{formatFullDay(day.date)}</DetailTitle>
         </div>
+        {headerControls}
         {onClose && (
           <DetailClose
             type="button"
@@ -2009,6 +2015,7 @@ function ContributionDayBreakdown({
 export function ProfileContributionBreakdown({
   className,
   day,
+  headerControls,
   id,
   onClose,
   paletteName = DEFAULT_PALETTE,
@@ -2017,6 +2024,7 @@ export function ProfileContributionBreakdown({
     <ContributionDayBreakdown
       className={className}
       day={day}
+      headerControls={headerControls}
       id={id}
       onClose={onClose}
       palette={getPalette(paletteName)}

@@ -45,19 +45,24 @@ export default async function Page({ searchParams }: {
   const range = period === "today" ? { start: today, end: today } : getProfileDateRange(period, now, custom);
   const from = range?.start;
   const to = range?.end;
+  const requestedDay = day(params.breakdown);
+  const breakdownDate = requestedDay && requestedDay <= today ? requestedDay : undefined;
+  const outsideRange = breakdownDate && ((from && breakdownDate < from) || (to && breakdownDate > to));
   const filters: Filters = { descendants: params.descendants !== "0" };
   for (const dimension of dimensions) {
     const value = params[dimension];
     if (typeof value === "string" && value.length <= 200) filters[dimension] = value;
   }
 
-  const [rows, links, updatedAt] = await Promise.all([
+  const [rows, links, updatedAt, breakdownRows] = await Promise.all([
     readPrivateUsage(owner.id, from, to),
     filters.session && filters.descendants ? readSessionLinks(owner.id, filters.device) : undefined,
     readPrivateUsageUpdatedAt(owner.id),
+    outsideRange ? readPrivateUsage(owner.id, breakdownDate, breakdownDate) : undefined,
   ]);
   const updatedIso = updatedAt?.toISOString() ?? null;
   const report = buildPrivateReport(rows, filters, links);
+  const outsideContribution = breakdownRows ? buildPrivateReport(breakdownRows, filters, links).contributions[0] : undefined;
   return <main className={styles.shell}>
     <header className={styles.header}>
       <div>{heading}<p className={styles.updated}>Updated at {updatedIso ? <time dateTime={updatedIso}>
@@ -65,6 +70,7 @@ export default async function Page({ searchParams }: {
       </time> : "— No submissions yet"}</p></div>
       <form method="post" action="/api/auth/logout"><button type="submit" className={styles.button}>Sign out</button></form>
     </header>
-    <UsageDashboard report={report} filters={filters} period={period} from={from} to={to} today={today} />
+    <UsageDashboard report={report} filters={filters} period={period} from={from} to={to} today={today}
+      breakdownDate={breakdownDate} outsideContribution={outsideContribution} />
   </main>;
 }

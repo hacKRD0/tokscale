@@ -876,7 +876,9 @@ export function ProfileUsageChart({
   const chartDescriptionId = useId();
   const keyboardInstructionsId = useId();
   const [metric, setMetric] = useState<UsageMetric>(initialMetric);
-  const [view, setView] = useState<UsageView>("average");
+  const singleDay = rangeStart !== null && rangeStart === rangeEnd;
+  const [selectedView, setView] = useState<UsageView>("average");
+  const view = singleDay ? "daily" : selectedView;
   const [providerFilter, setProviderFilter] =
     useState<UsageProviderFilter>(ALL_USAGE_PROVIDERS);
   // Reversal is resolved after mount so the server render and the first client
@@ -1212,6 +1214,7 @@ export function ProfileUsageChart({
             prefix="Display"
             aria-label="Usage display"
             value={view}
+            disabled={singleDay}
             options={[
               {
                 value: "average",
@@ -1318,7 +1321,7 @@ export function ProfileUsageChart({
               )}
             </ChartSvg>
 
-            {isInspecting &&
+            {(isInspecting || chartData.dates.length === 1) &&
               layers.map((layer) => {
                 if ((layer.series.values[activeIndex] ?? 0) <= 0) return null;
                 const position = pointToChartPercent(

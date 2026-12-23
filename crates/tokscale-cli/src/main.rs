@@ -839,6 +839,7 @@ fn validate_offline_command(command: Option<&Commands>) -> Result<()> {
 fn main() -> Result<()> {
     use std::io::IsTerminal;
 
+    tokscale_core::paths::use_private_profile();
     let cli = Cli::parse();
     if cli.debug {
         tokscale_core::enable_codex_usage_debug();
@@ -1073,6 +1074,7 @@ fn main() -> Result<()> {
             submit,
             importer,
         }) => {
+            anyhow::ensure!(!submit, "Aggregate imports cannot be submitted to Usage Ledger; scan the original history with `tokscale submit`");
             reject_unsupported_home_override(&cli.home, "import")?;
             run_import_command(file, format, output, dry_run, submit, importer, cli.debug)
         }
@@ -1113,7 +1115,7 @@ fn main() -> Result<()> {
             timeout,
         }) => {
             reject_unsupported_home_override(&cli.home, "submit")?;
-            let (since, until) = build_date_filter(&date, &cli.home);
+            let (since, until) = build_date_filter_for_date(&date, chrono::Utc::now().date_naive());
             let year = normalize_year_filter(&date);
             let clients = build_submit_client_filter(clients);
             let cursor_timeout = timeout.map(std::time::Duration::from_secs);
@@ -7831,17 +7833,17 @@ fn run_submit_command(
     options: SubmitRunOptions,
 ) -> Result<()> {
     use colored::Colorize;
-    use std::io::IsTerminal;
     use tokio::runtime::Runtime;
-    use tokscale_core::{
-        generate_submission_graph_v2_with_factory_session, GroupBy, ReportOptions,
-    };
+    use tokscale_core::{generate_private_usage, GroupBy, ReportOptions};
 
     let SubmitRunOptions {
         dry_run,
         mode,
-        debug,
+        debug: _,
     } = options;
+    let destination = auth::configured_destination()?;
+    let cached_only = std::env::var("TOKSCALE_PRIVATE_SYNC_SOURCES").as_deref() != Ok("1");
+    if cached_only { tokscale_core::network::go_offline(); }
     let auth_token = match auth::resolve_api_token() {
         Some(token) => token,
         None => {
@@ -7853,23 +7855,13 @@ fn run_submit_command(
             eprintln!("\n  {}", "Not logged in.".yellow());
             eprintln!(
                 "{}",
-                "  Run 'bunx tokscale@latest login' or set TOKSCALE_API_TOKEN.\n".bright_black()
+            "  Run this fork's 'tokscale login' or set TOKSCALE_API_TOKEN.\n".bright_black()
             );
             std::process::exit(1);
         }
     };
 
-    if mode == SubmitMode::Interactive
-        && auth_token.source == auth::ApiTokenSource::StoredCredentials
-        && std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-    {
-        if let Some(username) = auth_token.username.as_deref() {
-            let _ = prompt_star_repo(username);
-        }
-    }
-
-    println!("\n  {}\n", "Tokscale - Submit Usage Data".cyan());
+    println!("\n  {}\n", "Usage Ledger - Submit Usage Data".cyan());
 
     let explicit_cursor_filter = client_filter_explicitly_requests_cursor(&clients);
     let explicit_warp_filter = client_filter_explicitly_requests_warp(&clients);
@@ -7883,7 +7875,7 @@ fn run_submit_command(
         .is_none_or(|s| s.iter().any(|src| src == "cursor"));
     let report_home: Option<String> = None;
     let has_cursor_cache = has_cursor_usage_cache_for_report(&report_home);
-    if include_cursor && cursor::ensure_cursor_session_for_sync() {
+    if !cached_only && include_cursor && cursor::ensure_cursor_session_for_sync() {
         println!("{}", "  Syncing Cursor usage data...".bright_black());
         let rt_sync = Runtime::new()?;
         let sync_result =
@@ -7906,7 +7898,7 @@ fn run_submit_command(
     let include_capy = clients
         .as_ref()
         .is_none_or(|s| s.iter().any(|src| src == "capy"));
-    if include_capy && capy::has_credentials() {
+    if !cached_only && include_capy && capy::has_credentials() {
         println!("{}", "  Syncing Capy usage data...".bright_black());
         let had_capy_cache = capy::has_reportable_usage_cache();
         let rt_sync = Runtime::new()?;
@@ -7925,7 +7917,7 @@ fn run_submit_command(
     }
 
     let include_devin_cloud = client_filter_includes_source(&clients, "devin-cloud");
-    if include_devin_cloud && devin_cloud::has_credentials() {
+    if !cached_only && include_devin_cloud && devin_cloud::has_credentials() {
         println!("{}", "  Syncing Devin Cloud usage data...".bright_black());
         let had_devin_cloud_cache = devin_cloud::has_reportable_usage_cache();
         let rt_sync = Runtime::new()?;
@@ -7951,7 +7943,7 @@ fn run_submit_command(
         .as_ref()
         .is_none_or(|s| s.iter().any(|src| src == "antigravity"));
     let has_antigravity_cache = antigravity::has_antigravity_cache();
-    if include_antigravity {
+    if !cached_only && include_antigravity {
         match antigravity::detect_antigravity_connections() {
             Ok(active_connections) if !active_connections.is_empty() => {
                 println!("{}", "  Syncing Antigravity usage data...".bright_black());
@@ -8017,24 +8009,12 @@ fn run_submit_command(
             }
         }
     }
-    let amp_sync = auto_sync_amp_for_local_report(&report_home, &clients);
+    let amp_sync = if cached_only { None } else { auto_sync_amp_for_local_report(&report_home, &clients) };
     emit_amp_sync_warning(
         amp_sync
             .as_ref()
             .and_then(|result| result.warning.as_deref()),
     );
-    let amp_full_history_safe = amp_sync
-        .as_ref()
-        .is_none_or(amp::AutoSyncAmpResult::allows_full_history);
-    // The receivers freeze these clients without complete coverage, so a
-    // date-bounded submit ships their whole snapshot rather than dropping it.
-    // The same list the scan scope serializes as `fullHistoryClients` is
-    // handed to the graph, so what the payload declares and what it ships
-    // cannot diverge.
-    let full_history_clients: std::collections::BTreeSet<String> =
-        submit_scan_scope(clients.as_deref(), full_history_scan, amp_full_history_safe)
-            .map(|scope| scope.full_history_clients.into_iter().collect())
-            .unwrap_or_default();
     if explicit_cursor_filter || explicit_warp_filter || explicit_hindsight_filter {
         let cursor_setup_warnings = setup_warnings_for_report(&report_home, &clients);
         emit_cursor_setup_warnings(&cursor_setup_warnings);
@@ -8081,7 +8061,7 @@ fn run_submit_command(
             }
         )
     };
-    let mut factory_session = if client_filter_includes_source(&clients, "factory-cloud") {
+    let mut factory_session = if !cached_only && client_filter_includes_source(&clients, "factory-cloud") {
         let mut inputs = factory_cloud::SyncInputs::load();
         if inputs.has_credentials() {
             println!("{}", "  Syncing Factory Cloud usage data...".bright_black());
@@ -8138,9 +8118,9 @@ fn run_submit_command(
     };
     loop {
         let scan_started = std::time::Instant::now();
-        let graph_result = rt.block_on(generate_submission_graph_v2_with_factory_session(
+        let observed_at = chrono::Utc::now().to_rfc3339();
+        let graph_result = rt.block_on(generate_private_usage(
             report_options.clone(),
-            &full_history_clients,
             factory_session.as_deref(),
         ));
         // A long sync or scan may have outlived this Droid account/org. Don't
@@ -8152,7 +8132,7 @@ fn run_submit_command(
             report_factory_scope_change();
             continue;
         }
-        let mut graph_result = graph_result.map_err(|e| anyhow::anyhow!(e))?;
+        let graph_result = graph_result.map_err(|e| anyhow::anyhow!(e))?;
         println!(
             "{}",
             format!("  Scanned in {:.1}s.", scan_started.elapsed().as_secs_f64()).bright_black()
@@ -8164,29 +8144,10 @@ fn run_submit_command(
             );
         }
 
-        // Preserve local-calendar contributions here. The API validator owns the
-        // UTC+ timezone buffer; client-side UTC capping silently drops current-day
-        // usage for users east of UTC. See #318 and #360.
-        // Drop cost-only rows the server would reject (Cursor historical exports
-        // record per-request cost with empty token columns) and report what was
-        // left out, so a single legacy charge can't block the whole submission.
-        let excluded_rows = exclude_tokenless_cost_contributions(&mut graph_result);
-        report_excluded_tokenless_rows(&excluded_rows);
-        report_unpriced_submission_usage(&graph_result.unpriced_submission_usage);
-        // A declared parser generation is identity, not proof that every local
-        // source was read. Withhold full-history authority from any client whose
-        // discovered sources partly failed to open, so the receiver keeps its
-        // stored rows instead of treating a half-read history as the whole.
+        // A partly unreadable source can produce a plausible but incomplete
+        // snapshot. Keep the previously uploaded rows for that client.
         let incomplete_source_clients = incompletely_read_clients(&graph_result.source_reads);
         report_incompletely_read_sources(&graph_result.source_reads);
-        let mut scan_scope = submit_scan_scope(
-            report_options.clients.as_deref(),
-            full_history_scan,
-            amp_full_history_safe,
-        );
-        if let Some(scope) = scan_scope.as_mut() {
-            withhold_coverage_for_clients(scope, &incomplete_source_clients);
-        }
 
         println!("{}", "  Data to submit:".white());
         println!(
@@ -8197,13 +8158,6 @@ fn run_submit_command(
             )
             .bright_black()
         );
-        if let Some(note) = full_history_note(
-            scan_scope.as_ref(),
-            full_history_scan,
-            &graph_result.summary.clients,
-        ) {
-            println!("{}", format!("    {note}").bright_black());
-        }
         println!(
             "{}",
             format!("    Active days: {}", graph_result.summary.active_days).bright_black()
@@ -8234,7 +8188,7 @@ fn run_submit_command(
         );
         println!();
 
-        if graph_result.summary.total_tokens == 0 {
+        if graph_result.private_session_days.is_empty() {
             println!("{}", "  No usage data found to submit.\n".yellow());
             return Ok(());
         }
@@ -8244,38 +8198,65 @@ fn run_submit_command(
             return Ok(());
         }
 
-        let submit_device = device::resolve_submit_device()?;
-        let submit_payload =
-            to_ts_token_contribution_data(&graph_result, Some(&submit_device), scan_scope);
-        // Recheck after reqwest has serialized the request, just before it
-        // can send it. If the scope changed, rebuild and show corrected totals.
-        let sent = post_submission(
-            &rt,
-            &auth_token,
-            &submit_payload,
-            mode,
-            || {
-                let allowed = recheck_factory_submission_scope(
-                    &mut factory_session,
-                    factory_cloud::verified_local_subscription_identity,
-                );
-                if allowed {
-                    println!("{}", "  Submitting to server...".bright_black());
-                }
-                allowed
-            },
-            debug,
-        )?;
-        if sent {
-            break;
+        let mut sessions: Vec<_> = graph_result.private_session_days.into_iter()
+            .filter(|row| !incomplete_source_clients.contains(&row.client)).collect();
+        if !incomplete_source_clients.is_empty() {
+            eprintln!("  Skipping incompletely read clients; previous snapshots preserved.");
         }
-        report_factory_scope_change();
+        let submit_device = device::resolve_submit_device()?;
+        for row in &mut sessions {
+            // Account-level day snapshots can use synthetic session names that
+            // collide across accounts. They are device-scoped by design.
+            if matches!(row.client.as_str(), "factory-cloud" | "devin-cloud" | "warp") {
+                row.session = tokscale_core::private_usage::identity(&submit_device.id, &row.session);
+            }
+        }
+        let client = tokscale_core::http::client_builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(120)).build()?;
+        let mut batches = Vec::new();
+        for chunk in sessions.chunks(100) {
+            let mut pending = vec![chunk];
+            while let Some(rows) = pending.pop() {
+                let bytes = serde_json::to_vec(&serde_json::json!({"version": 1, "device": submit_device,
+                    "observedAt": observed_at, "sessions": rows}))?;
+                if bytes.len() <= 3_000_000 {
+                    batches.push(bytes);
+                } else {
+                    anyhow::ensure!(rows.len() > 1, "One session day exceeds the private API body limit");
+                    let (first, second) = rows.split_at(rows.len() / 2);
+                    pending.push(second);
+                    pending.push(first);
+                }
+            }
+        }
+        anyhow::ensure!(sessions.iter().all(|row| row.cells.len() <= 1000),
+            "One session day exceeds the private API cell limit");
+        let mut updated = 0;
+        for bytes in batches {
+            anyhow::ensure!(recheck_factory_submission_scope(
+                &mut factory_session, factory_cloud::verified_local_subscription_identity,
+            ), "Factory session changed during submission; retry the scan");
+            let response = rt.block_on(async {
+                client.post(format!("{destination}/api/private/submit"))
+                    .bearer_auth(&auth_token.token)
+                    .header("Content-Type", "application/json")
+                    .body(bytes)
+                    .send().await
+            })?;
+            anyhow::ensure!(response.status().is_success(), "Private submission failed: HTTP {}", response.status());
+            #[derive(serde::Deserialize)]
+            struct Receipt { updated: usize }
+            updated += rt.block_on(response.json::<Receipt>())?.updated;
+        }
+        println!("  Synced {} session-day snapshots at {destination} ({updated} updated).", sessions.len());
+        break;
     }
 
     // Warm the TUI cache so the next `tokscale` launch is instant.
     // Detached subprocess so submit returns to the shell immediately on large
     // datasets — a full re-scan would otherwise block for tens of seconds.
-    if mode == SubmitMode::Interactive {
+    if mode == SubmitMode::Interactive && !cached_only {
         spawn_warm_tui_cache_detached();
     }
 
@@ -9757,6 +9738,7 @@ mod tests {
             incomplete_cost_dates: std::collections::BTreeSet::new(),
             recount_proofs: std::collections::BTreeMap::new(),
             source_reads: std::collections::BTreeMap::new(),
+            private_session_days: Vec::new(),
         }
     }
 

@@ -17,16 +17,16 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const JOB_ID: &str = "ai.tokscale.autosubmit";
+const JOB_ID: &str = "local.usage-ledger.autosubmit";
 const LAUNCHD_UNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const LAUNCHD_UNLOAD_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Version of the build answering the current call, stamped into settings when
 /// the managed copy is written so later runs can tell whether it has drifted.
 const RUNNING_VERSION: &str = env!("CARGO_PKG_VERSION");
-const CRON_MARKER_BEGIN: &str = "# BEGIN TOKSCALE AUTOSUBMIT";
-const CRON_MARKER_END: &str = "# END TOKSCALE AUTOSUBMIT";
+const CRON_MARKER_BEGIN: &str = "# BEGIN USAGE LEDGER AUTOSUBMIT";
+const CRON_MARKER_END: &str = "# END USAGE LEDGER AUTOSUBMIT";
 const SKIP_SCHEDULER_ENV: &str = "TOKSCALE_AUTOSUBMIT_SKIP_SCHEDULER";
-const SYSTEMD_TIMER_UNIT: &str = "tokscale-autosubmit.timer";
+const SYSTEMD_TIMER_UNIT: &str = "usage-ledger-autosubmit.timer";
 const MANAGED_EXECUTABLE_NAME: &str = if cfg!(target_os = "windows") {
     "tokscale.exe"
 } else {
@@ -65,7 +65,7 @@ pub struct AutosubmitEnableArgs {
     #[arg(
         long,
         value_name = "DURATION",
-        default_value = "24h",
+        default_value = "15m",
         help = "Submit interval, e.g. 30m, 2h, or 1d"
     )]
     interval: String,
@@ -198,6 +198,14 @@ struct StatusOutput {
 }
 
 pub fn enable(args: AutosubmitEnableArgs) -> Result<()> {
+    anyhow::ensure!(!std::env::var_os("TOKSCALE_CONFIG_DIR").is_some_and(|value| !value.is_empty()),
+        "Enable scheduled submissions with the default Tokscale config directory");
+    let destination = crate::auth::configured_destination()?;
+    anyhow::ensure!(crate::auth::load_credentials().is_some(),
+        "Log in to the private instance before enabling autosubmit; the scheduler does not inherit your shell token");
+    let config = crate::paths::get_config_dir();
+    std::fs::create_dir_all(&config)?;
+    crate::commands::usage::helpers::atomic_write_secret(&config.join("private-origin"), destination.as_bytes())?;
     enable_with_scheduler_operations(args, install_scheduler, |scheduler, _, settings| {
         uninstall_scheduler(scheduler, settings)
     })
@@ -464,19 +472,9 @@ pub fn record_run_error(error: &str) -> Result<()> {
     settings.save_with_origin(origin)
 }
 
-/// Today, in the zone this device buckets day keys into.
-///
-/// A scheduled run submits, so "today" has to be the pinned zone's today — the
-/// same one the day buckets are keyed by. Reading the host clock here would
-/// select a partial pinned day out of correctly-keyed buckets, and a partial
-/// day is exactly what the server's monotonic per-day guard then freezes at the
-/// low value. `--home` is rejected for autosubmit, so there is only ever one
-/// profile in play.
+/// Match the UTC buckets used by the private submission scanner.
 fn current_bucket_date() -> chrono::NaiveDate {
-    tokscale_core::BucketTimezone::from_scanner_settings(
-        &crate::tui::settings::load_scanner_settings(),
-    )
-    .today()
+    chrono::Utc::now().date_naive()
 }
 
 pub fn submit_filters(
@@ -579,9 +577,7 @@ fn managed_executable_is_stale(settings: &AutosubmitSettings) -> bool {
 /// settings.
 ///
 /// `enable` rebuilds every field from its arguments — only `last_run_at_ms`
-/// survives — and `--interval` defaults to `24h`. So telling somebody to
-/// "re-run `tokscale autosubmit enable`" after an upgrade would silently reset
-/// a 30m interval to 24h and drop any client or date filter. Printing what they
+/// survives. A bare `enable` would reset the interval and drop filters. Printing what they
 /// actually configured makes the advice safe to follow verbatim.
 fn enable_command_for(settings: &AutosubmitSettings) -> String {
     let mut parts = vec![
@@ -1084,7 +1080,7 @@ fn render_launchd_spec_for_home(
 
 fn render_systemd_spec(exe: &Path, settings: &AutosubmitSettings) -> Result<SchedulerSpec> {
     let user_dir = systemd_user_dir()?;
-    let service_path = user_dir.join("tokscale-autosubmit.service");
+    let service_path = user_dir.join("usage-ledger-autosubmit.service");
     let timer_path = user_dir.join(SYSTEMD_TIMER_UNIT);
     let log_path = autosubmit_log_path()?;
     let service = format!(
@@ -1890,10 +1886,10 @@ mod tests {
     #[test]
     fn cron_block_replacement_preserves_unrelated_jobs() {
         let existing =
-            "0 0 * * * echo keep\n# BEGIN TOKSCALE AUTOSUBMIT\nold\n# END TOKSCALE AUTOSUBMIT\n";
+            "0 0 * * * echo keep\n# BEGIN USAGE LEDGER AUTOSUBMIT\nold\n# END USAGE LEDGER AUTOSUBMIT\n";
         let updated = replace_cron_block(
             existing,
-            "# BEGIN TOKSCALE AUTOSUBMIT\nnew\n# END TOKSCALE AUTOSUBMIT",
+            "# BEGIN USAGE LEDGER AUTOSUBMIT\nnew\n# END USAGE LEDGER AUTOSUBMIT",
         );
         assert!(updated.contains("0 0 * * * echo keep"));
         assert!(updated.contains("new"));
@@ -1916,7 +1912,7 @@ mod tests {
             temp.path()
                 .join("Library")
                 .join("LaunchAgents")
-                .join("ai.tokscale.autosubmit.plist")
+                .join("local.usage-ledger.autosubmit.plist")
         );
         let content = &spec.files[0].1;
         assert!(content.contains(&format!("<string>{}</string>", managed.display())));
@@ -1950,10 +1946,10 @@ mod tests {
     #[test]
     fn launchd_commands_target_the_active_user_domain() {
         let service = launchd_service_for_uid(501);
-        let plist = Path::new("/Users/alice/Library/LaunchAgents/ai.tokscale.autosubmit.plist");
+        let plist = Path::new("/Users/alice/Library/LaunchAgents/local.usage-ledger.autosubmit.plist");
 
         assert_eq!(service.domain, "gui/501");
-        assert_eq!(service.target, "gui/501/ai.tokscale.autosubmit");
+        assert_eq!(service.target, "gui/501/local.usage-ledger.autosubmit");
         assert_eq!(
             launchd_bootstrap_command(&service, plist),
             (
@@ -1971,7 +1967,7 @@ mod tests {
                 "launchctl".to_string(),
                 vec![
                     "bootout".to_string(),
-                    "gui/501/ai.tokscale.autosubmit".to_string()
+                    "gui/501/local.usage-ledger.autosubmit".to_string()
                 ]
             )
         );
@@ -1981,7 +1977,7 @@ mod tests {
                 "launchctl".to_string(),
                 vec![
                     "print".to_string(),
-                    "gui/501/ai.tokscale.autosubmit".to_string()
+                    "gui/501/local.usage-ledger.autosubmit".to_string()
                 ]
             )
         );
@@ -1991,16 +1987,16 @@ mod tests {
     fn launchd_verification_requires_the_exact_service_target() {
         let service = launchd_service_for_uid(501);
         let verified = CapturedCommand {
-            command: "launchctl print gui/501/ai.tokscale.autosubmit".to_string(),
+            command: "launchctl print gui/501/local.usage-ledger.autosubmit".to_string(),
             status: "exit status: 0".to_string(),
             exit_code: Some(0),
-            stdout: "gui/501/ai.tokscale.autosubmit = {\n}".to_string(),
+            stdout: "gui/501/local.usage-ledger.autosubmit = {\n}".to_string(),
             stderr: String::new(),
         };
         verify_launchd_service(&service, &verified).unwrap();
 
         let unverified = CapturedCommand {
-            command: "launchctl print gui/501/ai.tokscale.autosubmit".to_string(),
+            command: "launchctl print gui/501/local.usage-ledger.autosubmit".to_string(),
             status: "exit status: 0".to_string(),
             exit_code: Some(0),
             stdout: "gui/501/another.service = {\n}".to_string(),
@@ -2008,7 +2004,7 @@ mod tests {
         };
         let error = verify_launchd_service(&service, &unverified).unwrap_err();
         let rendered = error.to_string();
-        assert!(rendered.contains("launchctl print gui/501/ai.tokscale.autosubmit"));
+        assert!(rendered.contains("launchctl print gui/501/local.usage-ledger.autosubmit"));
         assert!(rendered.contains("exit status: 0"));
         assert!(rendered.contains("gui/501/another.service"));
         assert!(rendered.contains("target was not found"));
@@ -2018,11 +2014,11 @@ mod tests {
     fn launchd_absence_is_idempotent_only_for_the_service_target() {
         let service = launchd_service_for_uid(501);
         let absent = CapturedCommand {
-            command: "launchctl print gui/501/ai.tokscale.autosubmit".to_string(),
+            command: "launchctl print gui/501/local.usage-ledger.autosubmit".to_string(),
             status: "exit status: 113".to_string(),
             exit_code: Some(113),
             stdout: String::new(),
-            stderr: "Could not find service \"ai.tokscale.autosubmit\" in domain for user gui: 501"
+            stderr: "Could not find service \"local.usage-ledger.autosubmit\" in domain for user gui: 501"
                 .to_string(),
         };
         assert!(launchd_service_is_absent(&service, &absent));
@@ -2076,7 +2072,7 @@ Please refer to `man launchctl` for explanation of the <domain-target> specifier
                 vec!["print", &service.target],
                 launchd_test_output(
                     113,
-                    "Could not find service \"ai.tokscale.autosubmit\" in domain for user gui: 501",
+                    "Could not find service \"local.usage-ledger.autosubmit\" in domain for user gui: 501",
                 ),
             ),
         ]
@@ -2324,14 +2320,14 @@ done
             temp.path()
                 .join("systemd")
                 .join("user")
-                .join("tokscale-autosubmit.service")
+                .join("usage-ledger-autosubmit.service")
         );
         assert_eq!(
             spec.files[1].0,
             temp.path()
                 .join("systemd")
                 .join("user")
-                .join("tokscale-autosubmit.timer")
+                .join("usage-ledger-autosubmit.timer")
         );
     }
 
@@ -2874,18 +2870,9 @@ done
         assert_eq!(year, None);
     }
 
-    /// Scheduled autosubmit is the one date-filtered path that *submits*, so a
-    /// "today" resolved from the host instead of the pinned zone selects a
-    /// partial day out of correctly-keyed buckets — and the server's monotonic
-    /// per-day guard then freezes that low value forever.
-    ///
-    /// Pacific/Kiritimati (UTC+14) and Pacific/Niue (UTC-11) are 25 hours
-    /// apart, so they are never on the same calendar date. Reading
-    /// `chrono::Local` would hand back the same day for both pins; only reading
-    /// the pin can tell them apart.
     #[test]
     #[serial_test::serial]
-    fn submit_filters_resolve_today_in_the_pinned_bucket_timezone() {
+    fn submit_filters_resolve_today_in_utc() {
         fn today_for_pinned_zone(zone: &str) -> Option<String> {
             let temp = TempDir::new().unwrap();
             std::fs::write(
@@ -2904,32 +2891,19 @@ done
             since
         }
 
-        let kiritimati_zone =
-            tokscale_core::BucketTimezone::from_pinned_name(Some("Pacific/Kiritimati"));
         // Bracket the call: `submit_filters` reads the clock itself, so a date
         // sampled only afterwards would disagree with it across a rollover.
-        let before = kiritimati_zone.today();
+        let before = chrono::Utc::now().date_naive();
         let kiritimati = today_for_pinned_zone("Pacific/Kiritimati");
-        let after = kiritimati_zone.today();
-
         let niue = today_for_pinned_zone("Pacific/Niue");
+        let after = chrono::Utc::now().date_naive();
 
         let acceptable: Vec<String> = [before, after]
             .iter()
             .map(|date| date.format("%Y-%m-%d").to_string())
             .collect();
-        assert!(
-            kiritimati
-                .as_deref()
-                .is_some_and(|day| acceptable.iter().any(|expected| expected == day)),
-            "autosubmit must resolve today in the pinned zone, not the host's — \
-             got {kiritimati:?}, expected one of {acceptable:?}"
-        );
-        assert_ne!(
-            kiritimati, niue,
-            "two pins 25 hours apart can never share a calendar date — equal \
-             values mean the host clock was read instead of the pin"
-        );
+        assert!(acceptable.contains(&kiritimati.unwrap()));
+        assert!(acceptable.contains(&niue.unwrap()));
     }
 
     #[test]

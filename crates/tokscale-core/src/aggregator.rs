@@ -363,6 +363,7 @@ pub fn generate_graph_result_v2(
         incomplete_cost_dates: std::collections::BTreeSet::new(),
         recount_proofs: std::collections::BTreeMap::new(),
         source_reads: std::collections::BTreeMap::new(),
+        private_session_days: Vec::new(),
     }
 }
 

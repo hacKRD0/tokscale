@@ -74,7 +74,14 @@ fn windows_native_home_override() -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+static PRIVATE_PROFILE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+pub fn use_private_profile() {
+    let _ = PRIVATE_PROFILE.set(());
+}
+
 /// Resolve the tokscale config dir, honoring `TOKSCALE_CONFIG_DIR` first.
+/// The fork executable uses `usage-ledger` as the default leaf.
 ///
 /// Resolution order:
 /// 1. `TOKSCALE_CONFIG_DIR` taken verbatim when set to a non-empty value.
@@ -98,16 +105,17 @@ pub fn get_config_dir() -> PathBuf {
         }
     }
 
+    let leaf = if PRIVATE_PROFILE.get().is_some() { "usage-ledger" } else { "tokscale" };
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = home_dir() {
-            return home.join(".config").join("tokscale");
+            return home.join(".config").join(leaf);
         }
     }
 
     dirs::config_dir()
-        .map(|d| d.join("tokscale"))
-        .unwrap_or_else(|| PathBuf::from(".tokscale"))
+        .map(|d| d.join(leaf))
+        .unwrap_or_else(|| PathBuf::from(format!(".{leaf}")))
 }
 
 /// Resolve the tokscale cache dir as `<config_dir>/cache`.
@@ -130,7 +138,7 @@ pub fn get_cache_dir() -> PathBuf {
 /// the historic `~/.cache/tokscale/` or `~/Library/Caches/tokscale/`
 /// locations defeats that contract.
 pub fn is_config_dir_overridden() -> bool {
-    std::env::var_os("TOKSCALE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
+    PRIVATE_PROFILE.get().is_some() || std::env::var_os("TOKSCALE_CONFIG_DIR").is_some_and(|v| !v.is_empty())
 }
 
 /// Pre-#470 cache directory at `dirs::cache_dir()/tokscale`.

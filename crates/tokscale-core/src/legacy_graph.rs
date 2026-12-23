@@ -263,6 +263,7 @@ impl From<GraphResult> for crate::GraphResultV2 {
             incomplete_cost_dates: value.incomplete_cost_dates,
             recount_proofs: std::collections::BTreeMap::new(),
             source_reads: std::collections::BTreeMap::new(),
+            private_session_days: Vec::new(),
         }
     }
 }

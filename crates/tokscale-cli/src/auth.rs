@@ -70,26 +70,31 @@ struct TokenValidationResponse {
 }
 
 fn get_credentials_path() -> Result<PathBuf> {
-    Ok(home_dir()?.join(".config/tokscale/credentials.json"))
+    if cfg!(test) && configured_destination().is_err() {
+        return Ok(home_dir()?.join(".config/tokscale/credentials.json"));
+    }
+    let destination = configured_destination()?;
+    let origin = tokscale_core::private_usage::identity("destination", &destination);
+    Ok(crate::paths::get_config_dir().join("private-credentials").join(format!("{origin}.json")))
 }
 
+#[cfg(test)]
 fn ensure_config_dir() -> Result<()> {
     let config_dir = home_dir()?.join(".config/tokscale");
-
-    if !config_dir.exists() {
-        fs::create_dir_all(&config_dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o700))?;
-        }
+    fs::create_dir_all(&config_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }
 
 pub fn save_credentials(credentials: &Credentials) -> Result<()> {
-    ensure_config_dir()?;
+    #[cfg(test)]
+    if configured_destination().is_err() { ensure_config_dir()?; }
     let path = get_credentials_path()?;
+    fs::create_dir_all(path.parent().context("Invalid credentials path")?)?;
     let json = serde_json::to_string_pretty(credentials)?;
 
     crate::commands::usage::helpers::atomic_write_secret(&path, json.as_bytes())?;
@@ -160,6 +165,7 @@ fn refresh_stored_credentials_from_server(creds: &Credentials) -> Option<Credent
 
     let payload = rt.block_on(async {
         let client = tokscale_core::http::client_builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(3))
             .build()
             .ok()?;
@@ -225,16 +231,29 @@ pub fn clear_credentials() -> Result<bool> {
     }
 }
 
+pub fn configured_destination() -> Result<String> {
+    let value = std::env::var("TOKSCALE_API_URL")
+        .or_else(|_| fs::read_to_string(crate::paths::get_config_dir().join("private-origin")))
+        .context("Set TOKSCALE_API_URL or configure a private-origin file before using hosted commands")?;
+    let url = reqwest::Url::parse(value.trim()).context("Invalid private origin")?;
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    anyhow::ensure!(
+        !host.is_empty() && host != "tokscale.ai" && !host.ends_with(".tokscale.ai")
+            && (url.scheme() == "https" || (url.scheme() == "http" && loopback))
+            && url.username().is_empty() && url.password().is_none()
+            && url.path() == "/" && url.query().is_none() && url.fragment().is_none(),
+        "Private destination must be an HTTPS origin or loopback HTTP"
+    );
+    Ok(url.origin().ascii_serialization())
+}
+
 pub fn get_api_base_url() -> String {
-    std::env::var("TOKSCALE_API_URL").unwrap_or_else(|_| "https://tokscale.ai".to_string())
+    configured_destination().unwrap_or_default()
 }
 
 fn get_device_name() -> String {
-    let hostname = hostname::get()
-        .ok()
-        .and_then(|h| h.into_string().ok())
-        .unwrap_or_else(|| "unknown".to_string());
-    format!("CLI on {}", hostname)
+    "Usage Ledger CLI".into()
 }
 
 #[cfg(target_os = "linux")]
@@ -297,12 +316,13 @@ pub async fn login() -> Result<()> {
         return Ok(());
     }
 
-    let base_url = get_api_base_url();
+    let base_url = configured_destination()?;
 
     println!("\n  {}\n", "Tokscale - Login".cyan());
     println!("{}", "  Requesting authorization code...".bright_black());
 
     let client = tokscale_core::http::client_builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
@@ -319,6 +339,8 @@ pub async fn login() -> Result<()> {
     }
 
     let device_data: DeviceCodeResponse = device_code_response.json().await?;
+    anyhow::ensure!(device_data.verification_url == format!("{base_url}/device"),
+        "Device verification URL does not match the private origin");
 
     println!();
     println!("{}", "  Open this URL in your browser:".white());
@@ -423,8 +445,9 @@ pub async fn login_with_token(token: &str) -> Result<()> {
         anyhow::bail!("Tokscale API tokens must start with `tt_`.");
     }
 
-    let base_url = get_api_base_url();
+    let base_url = configured_destination()?;
     let client = tokscale_core::http::client_builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
@@ -684,7 +707,7 @@ mod tests {
         unsafe {
             env::remove_var("TOKSCALE_API_URL");
         }
-        assert_eq!(get_api_base_url(), "https://tokscale.ai");
+        assert!(configured_destination().is_err());
     }
 
     #[test]

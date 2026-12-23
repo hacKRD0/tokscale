@@ -18,6 +18,7 @@ pub mod opencode_model_name;
 mod parser;
 pub mod paths;
 pub mod pricing;
+pub mod private_usage;
 mod provider_identity;
 pub mod recovery;
 pub mod scanner;
@@ -810,6 +811,8 @@ pub struct GraphResultV2 {
     /// authority from a client whose history was only partially read.
     #[serde(skip)]
     pub source_reads: BTreeMap<String, SourceReadSummary>,
+    #[serde(skip)]
+    pub private_session_days: Vec<private_usage::SessionDay>,
 }
 
 /// One (day, model) cell of a recount proof: the usage a parser generation
@@ -7375,6 +7378,7 @@ async fn get_hourly_report_in_scope(
 #[derive(Clone, Copy)]
 enum GraphPricingRequirement {
     Lenient,
+    Private,
     /// Lenient pricing, source messages only: no local recovery overlay.
     ///
     /// Priced exactly like [`GraphPricingRequirement::Lenient`] — it shares
@@ -7424,6 +7428,9 @@ async fn generate_graph_with_loaded_pricing(
         pricing,
         pricing_requirement,
     );
+    if matches!(pricing_requirement, GraphPricingRequirement::Private) {
+        sink.private = Some(private_usage::UsageFold::new(&home_dir, &options));
+    }
     let parse_outcome = if matches!(pricing_requirement, GraphPricingRequirement::Lenient)
         && recovery::applicable(&home_dir)
     {
@@ -7490,6 +7497,7 @@ const GRAPH_SINK_BATCH: usize = 4_096;
 /// arrives and the message is dropped: what survives is the day map, an
 /// 80-byte [`sessionize::SessionSpan`] per message, and a few counters.
 struct GraphSink<'a> {
+    private: Option<private_usage::UsageFold>,
     /// `Some` when the sink is fed straight from the parse and must apply the
     /// report's date filters itself; `None` when the caller already filtered.
     filter: Option<&'a ReportOptions>,
@@ -7520,6 +7528,7 @@ impl<'a> GraphSink<'a> {
         requirement: GraphPricingRequirement,
     ) -> Self {
         Self {
+            private: None,
             filter,
             date_filter_exempt_clients,
             pricing,
@@ -7544,7 +7553,8 @@ impl<'a> GraphSink<'a> {
             // `LenientSourceOnly` differs from `Lenient` only in which messages
             // reach the sink (no recovery overlay), never in how they are
             // priced, so the two share this arm.
-            GraphPricingRequirement::Lenient | GraphPricingRequirement::LenientSourceOnly => batch,
+            GraphPricingRequirement::Lenient | GraphPricingRequirement::LenientSourceOnly |
+            GraphPricingRequirement::Private => batch,
             GraphPricingRequirement::Submission => {
                 // Submission may reorder rows and zero unsafe estimates. Keep
                 // only metadata matching the amounts that survive preparation.
@@ -7593,6 +7603,9 @@ impl<'a> GraphSink<'a> {
         };
 
         for (message, estimate_source) in &batch {
+            if let Some(private) = &mut self.private {
+                private.add(message);
+            }
             self.daily
                 .add_with_estimate_source(message, *estimate_source);
             if message.timestamp > 0 {
@@ -7653,6 +7666,9 @@ impl<'a> GraphSink<'a> {
 
         let processing_time_ms = start.elapsed().as_millis() as u32;
         let mut result = aggregator::generate_graph_result_v2(contributions, processing_time_ms);
+        if let Some(private) = self.private {
+            result.private_session_days = private.finish();
+        }
         result.time_metrics = Some(time_metrics);
         result.unpriced_submission_usage = unpriced_submission_usage;
         result.incomplete_cost_dates = self.incomplete_cost_dates;
@@ -7669,7 +7685,7 @@ impl<'a> GraphSink<'a> {
 
 impl MessageSink for GraphSink<'_> {
     fn uses_observed_zed_usage(&self) -> bool {
-        matches!(self.requirement, GraphPricingRequirement::Lenient)
+        matches!(self.requirement, GraphPricingRequirement::Lenient | GraphPricingRequirement::Private)
     }
 
     fn accept(&mut self, message: UnifiedMessage) {
@@ -7687,7 +7703,7 @@ impl MessageSink for GraphSink<'_> {
         // Synthetic can admit rows by gateway model prefix even when their
         // source wasn't selected. Org-wide cloud usage still needs explicit
         // client selection for submission.
-        if matches!(self.requirement, GraphPricingRequirement::Submission)
+        if matches!(self.requirement, GraphPricingRequirement::Submission | GraphPricingRequirement::Private)
             && matches!(
                 message.client.as_str(),
                 sessions::devin_cloud::CLIENT_ID | sessions::factory_cloud::CLIENT_ID
@@ -8026,6 +8042,20 @@ pub async fn generate_submission_graph_v2_with_factory_session(
         FactorySubscriptionScope::Verified(verified_factory_session),
     )
     .await
+}
+
+/// Version of [`generate_local_graph_report`] that retains cost provenance.
+pub async fn generate_private_usage(
+    mut options: ReportOptions,
+    verified_factory_session: Option<&str>,
+) -> Result<GraphResultV2, String> {
+    // A synchronized transcript must land on the same calendar day on every device.
+    options.scanner_settings.bucket_timezone = Some("UTC".into());
+    let pricing = load_pricing_for_local_parse().await;
+    generate_graph_with_loaded_pricing(
+        options, pricing.as_deref(), GraphPricingRequirement::Private, None,
+        FactorySubscriptionScope::Verified(verified_factory_session),
+    ).await
 }
 
 /// Version of [`generate_local_graph_report`] that retains cost provenance.

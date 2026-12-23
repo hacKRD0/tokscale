@@ -37,7 +37,7 @@ export async function generateMetadata(): Promise<Metadata> {
   if (!isPrerenderedDeployment()) await connection();
   return {
     metadataBase: new URL(privateOrigin() ?? "http://localhost:3000"),
-    title: "Usage Ledger",
+    title: "KRD's token ledger",
     description: "Private development analytics based on Tokscale.",
     robots: { index: false, follow: false },
     icons: { icon: "/usage-ledger.svg" },

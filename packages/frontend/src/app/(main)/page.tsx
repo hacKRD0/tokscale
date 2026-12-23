@@ -1,10 +1,11 @@
 import { getSession } from "@/lib/auth/session";
 import { viewerCredentials } from "@/lib/auth/viewerPassword";
 import { buildPrivateReport, dimensions, type Filters } from "@/lib/privateUsage/report";
-import { readPrivateUsage, readSessionLinks } from "@/lib/privateUsage/store";
+import { readPrivateUsage, readPrivateUsageUpdatedAt, readSessionLinks } from "@/lib/privateUsage/store";
 import { usageDay } from "@/lib/privateUsage/schema";
 import { getProfileDateRange, PROFILE_PERIODS, type ProfilePeriod } from "@/lib/reportingPeriods";
 import { parseProfileCustomRange } from "@/lib/profileCustomRange";
+import { formatUpdatedAt } from "@/components/explore/format";
 import { UsageDashboard } from "./UsageDashboard";
 import styles from "./usage.module.css";
 
@@ -21,7 +22,7 @@ export default async function Page({ searchParams }: {
   const params = await searchParams;
   const config = viewerCredentials();
   const owner = config ? await getSession(config.namespace) : null;
-  const heading = <><h1>Usage Ledger</h1><p>Private development analytics based on Tokscale. <a href="https://github.com/hacKRD0/tokscale/tree/private-analytics" rel="noreferrer">Source code</a></p></>;
+  const heading = <><h1>KRD&apos;s token ledger</h1><p>Private development analytics based on Tokscale. <a href="https://github.com/hacKRD0/tokscale/tree/private-analytics" rel="noreferrer">Source code</a></p></>;
   if (!owner) {
     return <main className={styles.shell}>{heading}
       <form className={`${styles.panel} ${styles.login}`} method="post" action="/api/auth/login">
@@ -50,14 +51,18 @@ export default async function Page({ searchParams }: {
     if (typeof value === "string" && value.length <= 200) filters[dimension] = value;
   }
 
-  const [rows, links] = await Promise.all([
+  const [rows, links, updatedAt] = await Promise.all([
     readPrivateUsage(owner.id, from, to),
     filters.session && filters.descendants ? readSessionLinks(owner.id, filters.device) : undefined,
+    readPrivateUsageUpdatedAt(owner.id),
   ]);
+  const updatedIso = updatedAt?.toISOString() ?? null;
   const report = buildPrivateReport(rows, filters, links);
   return <main className={styles.shell}>
     <header className={styles.header}>
-      <div>{heading}</div>
+      <div>{heading}<p className={styles.updated}>Updated at {updatedIso ? <time dateTime={updatedIso}>
+        {formatUpdatedAt(updatedIso)}
+      </time> : "— No submissions yet"}</p></div>
       <form method="post" action="/api/auth/logout"><button type="submit" className={styles.button}>Sign out</button></form>
     </header>
     <UsageDashboard report={report} filters={filters} period={period} from={from} to={to} today={today} />

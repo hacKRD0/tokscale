@@ -1,4 +1,4 @@
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lte, max, sql } from "drizzle-orm";
 import { db, privateSessionDays } from "@/lib/db";
 import type { PrivateSubmission } from "./schema";
 
@@ -31,6 +31,12 @@ export function readPrivateUsage(userId: string, from: string | undefined, to: s
   return db.select().from(table).where(and(
     eq(table.userId, userId), from ? gte(table.day, from) : undefined, to ? lte(table.day, to) : undefined,
   ));
+}
+
+export async function readPrivateUsageUpdatedAt(userId: string) {
+  const [row] = await db.select({ updatedAt: max(privateSessionDays.observedAt) })
+    .from(privateSessionDays).where(eq(privateSessionDays.userId, userId));
+  return row?.updatedAt ?? null;
 }
 
 export function readSessionLinks(userId: string, device?: string) {

@@ -14,6 +14,7 @@ import { useSettings } from "@/lib/useSettings";
 import { Select } from "@/components/ui/Select";
 import { PROFILE_PERIODS, PROFILE_PERIOD_LABELS, type ProfilePeriod } from "@/lib/reportingPeriods";
 import { parseProfileCustomRange } from "@/lib/profileCustomRange";
+import { formatDateRange } from "@/components/explore/format";
 import styles from "./usage.module.css";
 
 const labels: Record<Dimension, string> = {
@@ -23,6 +24,8 @@ const labels: Record<Dimension, string> = {
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 3 });
 type Period = ProfilePeriod | "today";
 const periods: Period[] = ["all", "today", ...PROFILE_PERIODS.slice(1)];
+const primaryDimensions: Dimension[] = ["repository", "provider", "model"];
+const advancedDimensions = dimensions.filter(dimension => !primaryDimensions.includes(dimension));
 
 function Filter({ label, options, value, disabled, onChange }: {
   label: string; options: Choice[]; value: string; disabled: boolean; onChange: (value: string) => void;
@@ -43,7 +46,8 @@ function Filter({ label, options, value, disabled, onChange }: {
     </div>
     {searching && <input className={styles.searchInput} type="search" aria-label={`Search ${label.toLowerCase()} choices`}
       value={query} onChange={event => setQuery(event.currentTarget.value)} />}
-    <Select id={id} aria-label={label} value={value} disabled={disabled} className={styles.select}
+    <Select id={id} aria-label={label} value={value} disabled={disabled}
+      className={`${styles.select} ${value ? styles.selectActive : ""}`}
       placeholder={options.find(option => option.value === value)?.label ?? "Selected"}
       options={[{ value: "", label: allLabel }, ...shown]}
       onChange={next => { setQuery(""); setSearching(false); onChange(next); }} />
@@ -57,29 +61,33 @@ interface UsageDashboardProps {
 export function UsageDashboard(props: UsageDashboardProps) {
   const [tab, setTab] = useState<ProfileTab>("activity");
   const [view, setView] = useState<"2d" | "3d">("2d");
-  const { filters, period, from, to } = props;
-  return <DashboardContent key={JSON.stringify([filters, period, from, to])} {...props}
-    tab={tab} setTab={setTab} view={view} setView={setView} />;
+  const [advanced, setAdvanced] = useState(false);
+  const { period, from, to } = props;
+  return <DashboardContent key={JSON.stringify([period, from, to])} {...props}
+    tab={tab} setTab={setTab} view={view} setView={setView} advanced={advanced} setAdvanced={setAdvanced} />;
 }
 
-function DashboardContent({ report, filters, period, from, to, today, tab, setTab, view, setView }: UsageDashboardProps & {
+function DashboardContent({ report, filters, period, from, to, today, tab, setTab, view, setView, advanced, setAdvanced }: UsageDashboardProps & {
   tab: ProfileTab; setTab: (tab: ProfileTab) => void;
   view: "2d" | "3d"; setView: (view: "2d" | "3d") => void;
+  advanced: boolean; setAdvanced: (open: boolean) => void;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [draft, setDraft] = useState(filters);
-  const [draftPeriod, setDraftPeriod] = useState(period);
+  const [customOpen, setCustomOpen] = useState(period === "custom");
   const [start, setStart] = useState(from ?? "");
   const [end, setEnd] = useState(to ?? "");
   const customRange = parseProfileCustomRange(start, end);
+  const customId = useId();
+  const advancedId = useId();
+  const advancedCount = advancedDimensions.filter(dimension => filters[dimension]).length + Number(!filters.descendants);
   const worktrees = new Set<string>();
   const sessions = new Set<string>();
   for (const [repository, worktree, session] of report.workspaceChoices) {
-    if (draft.repository && repository !== draft.repository) continue;
+    if (filters.repository && repository !== filters.repository) continue;
     worktrees.add(worktree);
-    if (!draft.worktree || worktree === draft.worktree) sessions.add(session);
+    if (!filters.worktree || worktree === filters.worktree) sessions.add(session);
   }
   const { paletteName, setPalette } = useSettings();
   const href = (next: Filters, range: Period, start?: string, end?: string) => {
@@ -91,6 +99,20 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
     for (const dimension of dimensions) if (next[dimension]) params.set(dimension, next[dimension]!);
     return `/?${params}`;
   };
+  function navigate(next: Filters, range = period, start = from, end = to) {
+    startTransition(() => router.push(href(next, range, start, end), { scroll: false }));
+  }
+  function renderFilter(dimension: Dimension) {
+    const options = dimension === "worktree" ? report.facets.worktree.filter(option => worktrees.has(option.value)) :
+      dimension === "session" ? report.facets.session.filter(option => sessions.has(option.value)) : report.facets[dimension];
+    return <Filter key={dimension} label={labels[dimension]} options={options} value={filters[dimension] ?? ""}
+      disabled={pending} onChange={value => {
+        const next = { ...filters, [dimension]: value };
+        if (dimension === "repository") delete next.worktree;
+        if (dimension === "repository" || dimension === "worktree") delete next.session;
+        navigate(next);
+      }} />;
+  }
   const latest = report.contributions.at(-1)?.date;
   // Match the upstream lifetime chart's recent-year view; lifetime totals and
   // the device table still cover the entire selected range.
@@ -98,7 +120,7 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
   const yearStart = new Date(`${chartEnd}T00:00:00Z`);
   yearStart.setUTCDate(yearStart.getUTCDate() - 364);
   const chartStart = from ?? yearStart.toISOString().slice(0, 10);
-  const activeDate = selectedDay ?? latest ?? chartEnd;
+  const activeDate = selectedDay && selectedDay >= chartStart && selectedDay <= chartEnd ? selectedDay : latest ?? chartEnd;
   const breakdown = getContributionDayForDate(report.contributions, activeDate);
   const breakdownId = useId();
   const favorite = report.modelUsage.reduce<(typeof report.modelUsage)[number] | undefined>(
@@ -119,53 +141,50 @@ function DashboardContent({ report, filters, period, from, to, today, tab, setTa
       {report.cost.unclassified > 0 && <div>Unclassified cost<strong>{formatCurrency(report.cost.unclassified)}</strong></div>}
       <p>Reported and estimated amounts do not represent subscription bills.</p>
     </section>
-    <ProfileTabBar activeTab={tab} onTabChange={setTab} />
-    <form className={styles.panel} aria-busy={pending} onSubmit={event => {
-      event.preventDefault();
-      if (draftPeriod === "custom" && !customRange.range) return;
-      startTransition(() => router.push(href(draft, draftPeriod, start, end), { scroll: false }));
-    }}>
-      <h2>Usage filters</h2>
-      <div className={styles.periods} role="group" aria-label="Date range presets">
-        {periods.map(value => <button key={value} className={styles.button} type="button" disabled={pending}
-          aria-pressed={draftPeriod === value} onClick={() => setDraftPeriod(value)}>
-          {value === "today" ? "Today" : PROFILE_PERIOD_LABELS[value]}
-        </button>)}
+    <section className={styles.panel} aria-label="Usage filters" aria-busy={pending}>
+      <div className={styles.toolbar}>
+        <div className={styles.periods} role="group" aria-label="Date range presets">
+          {periods.filter(value => value !== "custom").map(value => <button key={value} className={styles.button} type="button" disabled={pending}
+            aria-pressed={period === value} onClick={() => { setCustomOpen(false); navigate(filters, value); }}>
+            {value === "today" ? "Today" : PROFILE_PERIOD_LABELS[value]}
+          </button>)}
+          <button type="button" className={styles.button} disabled={pending} data-selected={period === "custom"}
+            aria-expanded={customOpen} aria-controls={customId} onClick={() => setCustomOpen(!customOpen)}>Custom</button>
+        </div>
+        <ProfileTabBar className={styles.tabs} activeTab={tab} onTabChange={setTab} />
       </div>
-      {draftPeriod === "custom" && <div className={styles.actions} role="group" aria-label="Custom date range (UTC)">
+      <p className={styles.range} aria-live="polite"><strong>Selected range:</strong>{" "}
+        {from && to ? `${formatDateRange(from, to)} (UTC)` : "All time"}
+      </p>
+      {customOpen && <form id={customId} className={styles.actions} aria-label="Custom date range (UTC)" onSubmit={event => {
+        event.preventDefault();
+        if (customRange.range) navigate(filters, "custom", customRange.range.start, customRange.range.end);
+      }}>
         <label>Start date (UTC) <DateInput type="date" value={start} max={end || undefined} required onChange={event => setStart(event.target.value)} /></label>
         <DateSeparator aria-hidden>–</DateSeparator>
         <label>End date (UTC) <DateInput type="date" value={end} min={start || undefined} required onChange={event => setEnd(event.target.value)} /></label>
+        <button type="submit" className={`${styles.button} ${styles.apply}`} disabled={pending || !customRange.range}>Apply</button>
         {customRange.error && <p role="alert">{customRange.error}</p>}
-      </div>}
-      <div className={styles.filters}>
-        {dimensions.map(dimension => <Filter key={JSON.stringify([
-          dimension, dimension === "session" || dimension === "worktree" ? draft.repository : null,
-          dimension === "session" ? draft.worktree : null,
-        ])}
-          label={labels[dimension]} options={dimension === "worktree" ? report.facets.worktree.filter(option => worktrees.has(option.value)) :
-            dimension === "session" ? report.facets.session.filter(option => sessions.has(option.value)) : report.facets[dimension]}
-          value={draft[dimension] ?? ""}
-          disabled={pending} onChange={value => {
-            const next = { ...draft, [dimension]: value };
-            if (dimension === "repository") delete next.worktree;
-            if (dimension === "repository" || dimension === "worktree") delete next.session;
-            setDraft(next);
-          }} />)}
-      </div>
+      </form>}
+      <div className={`${styles.filters} ${styles.primaryFilters}`}>{primaryDimensions.map(renderFilter)}</div>
       <div className={styles.actions}>
-        <label><input type="checkbox" checked={draft.descendants} disabled={pending}
-          onChange={event => setDraft({ ...draft, descendants: event.currentTarget.checked })} /> Include subagents of selected session</label>
-        <Link href="/" prefetch={false} onClick={() => {
-          setDraft({ descendants: true });
-          setDraftPeriod("month");
-          setStart("");
-          setEnd("");
-        }}>Reset filters</Link>
-        <button type="submit" className={styles.button} disabled={pending || (draftPeriod === "custom" && !customRange.range)}>Apply filters</button>
+        <button type="button" className={styles.button} aria-expanded={advanced} aria-controls={advancedId}
+          onClick={() => setAdvanced(!advanced)}>Advanced filters{advancedCount ? ` (${advancedCount})` : ""}</button>
+        <button type="button" className={`${styles.button} ${styles.reset}`} disabled={pending} onClick={() => {
+          setAdvanced(false);
+          setCustomOpen(false);
+          setStart(from ?? "");
+          setEnd(to ?? "");
+          navigate({ descendants: true }, "month");
+        }}>Reset</button>
       </div>
+      {advanced && <div id={advancedId} className={styles.advanced}>
+        <div className={styles.filters}>{advancedDimensions.map(renderFilter)}</div>
+        <label><input type="checkbox" checked={filters.descendants} disabled={pending}
+          onChange={event => navigate({ ...filters, descendants: event.currentTarget.checked })} /> Include subagents of selected session</label>
+      </div>}
       <span role="status">{pending ? "Updating usage…" : ""}</span>
-    </form>
+    </section>
     {tab === "activity" ? <section role="tabpanel" id="tabpanel-activity" aria-labelledby="tab-activity" className={styles.stack}>
       {report.contributions.length === 0 && <p>No usage matches your filters.</p>}
       <div className={styles.dashboard}>

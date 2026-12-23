@@ -4,7 +4,7 @@ import type { ModelUsage } from "@/components/profile/types";
 import type { ProfileDevice } from "@/components/profile/ProfileDevices";
 import type { UsageCell } from "./schema";
 
-type SessionDay = typeof privateSessionDays.$inferSelect;
+type SessionDay = Omit<typeof privateSessionDays.$inferSelect, "bucketTimezone">;
 export type Dimension = "repository" | "worktree" | "session" | "device" | "client" | "provider" | "model" | "variant";
 export const dimensions: Dimension[] = ["repository", "worktree", "session", "device", "client", "provider", "model", "variant"];
 export type Filters = Partial<Record<Dimension, string>> & { descendants: boolean };

@@ -161,15 +161,15 @@ function DashboardContent({ report, filters, period, from, to, today, breakdownD
         <ProfileTabBar className={styles.tabs} activeTab={tab} onTabChange={setTab} />
       </div>
       <p className={styles.range} aria-live="polite"><strong>Selected range:</strong>{" "}
-        {from && to ? `${formatDateRange(from, to)} (UTC)` : "All time"}
+        {from && to ? `${formatDateRange(from, to)} (Denver time)` : "All time (Denver time)"}
       </p>
-      {customOpen && <form id={customId} className={styles.actions} aria-label="Custom date range (UTC)" onSubmit={event => {
+      {customOpen && <form id={customId} className={styles.actions} aria-label="Custom date range (Denver time)" onSubmit={event => {
         event.preventDefault();
         if (customRange.range) navigate(filters, "custom", customRange.range.start, customRange.range.end);
       }}>
-        <label>Start date (UTC) <DateInput type="date" value={start} max={end || undefined} required onChange={event => setStart(event.target.value)} /></label>
+        <label>Start date (Denver time) <DateInput type="date" value={start} max={end || undefined} required onChange={event => setStart(event.target.value)} /></label>
         <DateSeparator aria-hidden>–</DateSeparator>
-        <label>End date (UTC) <DateInput type="date" value={end} min={start || undefined} required onChange={event => setEnd(event.target.value)} /></label>
+        <label>End date (Denver time) <DateInput type="date" value={end} min={start || undefined} required onChange={event => setEnd(event.target.value)} /></label>
         <button type="submit" className={`${styles.button} ${styles.apply}`} disabled={pending || !customRange.range}>Apply</button>
         {customRange.error && <p role="alert">{customRange.error}</p>}
       </form>}
@@ -197,7 +197,7 @@ function DashboardContent({ report, filters, period, from, to, today, breakdownD
       <div className={styles.dashboard}>
         <div className={styles.column}>
           {breakdown && <ProfileContributionBreakdown day={breakdown} id={breakdownId} paletteName={paletteName}
-            headerControls={<label className={styles.breakdownDate}>Breakdown date (UTC)
+            headerControls={<label className={styles.breakdownDate}>Breakdown date (Denver time)
               <DateInput type="date" value={activeDate} max={today} onChange={event => {
                 const date = event.currentTarget.value;
                 if (date && date <= today) navigate(filters, period, from, to, date);

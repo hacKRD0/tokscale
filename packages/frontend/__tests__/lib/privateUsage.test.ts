@@ -51,9 +51,10 @@ describe("private analytics", () => {
   });
 
   it("validates the wire payload and rejects duplicate cells or undeclared metadata", () => {
-    const data = { version: 1, observedAt: observedAt.toISOString(), device: { id: "device:1", name: null },
+    const data = { version: 2, bucketTimezone: "America/Denver", observedAt: observedAt.toISOString(), device: { id: "device:1", name: null },
       sessions: [{ day, session: hash("1"), client: "opencode", parent: null, cells: [main] }] };
     expect(privateSubmission.safeParse(data).success).toBe(true);
+    expect(privateSubmission.safeParse({ ...data, version: 1, bucketTimezone: "UTC" }).success).toBe(false);
     expect(privateSubmission.safeParse({ ...data, sessions: [...data.sessions, ...data.sessions] }).success).toBe(false);
     expect(privateSubmission.safeParse({ ...data, sessions: [{ ...data.sessions[0], cells: [{ ...main, path: "local" }] }] }).success).toBe(false);
   });

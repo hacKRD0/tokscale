@@ -7,6 +7,12 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+pub const BUCKET_TIMEZONE: &str = "America/Denver";
+
+pub fn current_bucket_date() -> chrono::NaiveDate {
+    chrono::Utc::now().with_timezone(&chrono_tz::America::Denver).date_naive()
+}
+
 pub fn identity(kind: &str, value: &str) -> String {
     format!(
         "{:x}",

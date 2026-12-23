@@ -3,9 +3,9 @@ import { viewerCredentials } from "@/lib/auth/viewerPassword";
 import { buildPrivateReport, dimensions, type Filters } from "@/lib/privateUsage/report";
 import { readPrivateUsage, readPrivateUsageUpdatedAt, readSessionLinks } from "@/lib/privateUsage/store";
 import { usageDay } from "@/lib/privateUsage/schema";
-import { getProfileDateRange, PROFILE_PERIODS, type ProfilePeriod } from "@/lib/reportingPeriods";
+import { PROFILE_PERIODS, type ProfilePeriod } from "@/lib/reportingPeriods";
 import { parseProfileCustomRange } from "@/lib/profileCustomRange";
-import { formatUpdatedAt } from "@/components/explore/format";
+import { formatLedgerUpdate, ledgerDateRange, ledgerDay } from "@/lib/privateUsage/calendar";
 import { UsageDashboard } from "./UsageDashboard";
 import styles from "./usage.module.css";
 
@@ -36,13 +36,12 @@ export default async function Page({ searchParams }: {
       </form>
     </main>;
   }
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const today = ledgerDay(new Date());
   const custom = parseProfileCustomRange(day(params.from), day(params.to)).range;
   const validPeriod = PROFILE_PERIODS.find(period => period === params.range);
   const period: ProfilePeriod | "today" = params.range === "today" ? "today" :
     validPeriod === "custom" && !custom ? "month" : validPeriod ?? "month";
-  const range = period === "today" ? { start: today, end: today } : getProfileDateRange(period, now, custom);
+  const range = ledgerDateRange(period, today, custom);
   const from = range?.start;
   const to = range?.end;
   const requestedDay = day(params.breakdown);
@@ -66,7 +65,7 @@ export default async function Page({ searchParams }: {
   return <main className={styles.shell}>
     <header className={styles.header}>
       <div>{heading}<p className={styles.updated}>Updated at {updatedIso ? <time dateTime={updatedIso}>
-        {formatUpdatedAt(updatedIso)}
+        {formatLedgerUpdate(new Date(updatedIso))}
       </time> : "— No submissions yet"}</p></div>
       <form method="post" action="/api/auth/logout"><button type="submit" className={styles.button}>Sign out</button></form>
     </header>

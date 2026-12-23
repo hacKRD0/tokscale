@@ -1115,7 +1115,7 @@ fn main() -> Result<()> {
             timeout,
         }) => {
             reject_unsupported_home_override(&cli.home, "submit")?;
-            let (since, until) = build_date_filter_for_date(&date, chrono::Utc::now().date_naive());
+            let (since, until) = build_date_filter_for_date(&date, tokscale_core::private_usage::current_bucket_date());
             let year = normalize_year_filter(&date);
             let clients = build_submit_client_filter(clients);
             let cursor_timeout = timeout.map(std::time::Duration::from_secs);
@@ -8218,7 +8218,8 @@ fn run_submit_command(
         for chunk in sessions.chunks(100) {
             let mut pending = vec![chunk];
             while let Some(rows) = pending.pop() {
-                let bytes = serde_json::to_vec(&serde_json::json!({"version": 1, "device": submit_device,
+                let bytes = serde_json::to_vec(&serde_json::json!({"version": 2, "device": submit_device,
+                    "bucketTimezone": tokscale_core::private_usage::BUCKET_TIMEZONE,
                     "observedAt": observed_at, "sessions": rows}))?;
                 if bytes.len() <= 3_000_000 {
                     batches.push(bytes);

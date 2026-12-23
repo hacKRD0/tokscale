@@ -472,11 +472,6 @@ pub fn record_run_error(error: &str) -> Result<()> {
     settings.save_with_origin(origin)
 }
 
-/// Match the UTC buckets used by the private submission scanner.
-fn current_bucket_date() -> chrono::NaiveDate {
-    chrono::Utc::now().date_naive()
-}
-
 pub fn submit_filters(
     settings: &AutosubmitSettings,
 ) -> (
@@ -499,7 +494,7 @@ pub fn submit_filters(
         until: settings.until.clone(),
         year: settings.year.clone(),
     };
-    let (since, until) = build_date_filter_for_date(&date, current_bucket_date());
+    let (since, until) = build_date_filter_for_date(&date, tokscale_core::private_usage::current_bucket_date());
     let year = normalize_year_filter(&date);
     (clients, since, until, year)
 }
@@ -2872,7 +2867,7 @@ done
 
     #[test]
     #[serial_test::serial]
-    fn submit_filters_resolve_today_in_utc() {
+    fn submit_filters_resolve_today_in_denver() {
         fn today_for_pinned_zone(zone: &str) -> Option<String> {
             let temp = TempDir::new().unwrap();
             std::fs::write(
@@ -2893,10 +2888,10 @@ done
 
         // Bracket the call: `submit_filters` reads the clock itself, so a date
         // sampled only afterwards would disagree with it across a rollover.
-        let before = chrono::Utc::now().date_naive();
+        let before = tokscale_core::private_usage::current_bucket_date();
         let kiritimati = today_for_pinned_zone("Pacific/Kiritimati");
         let niue = today_for_pinned_zone("Pacific/Niue");
-        let after = chrono::Utc::now().date_naive();
+        let after = tokscale_core::private_usage::current_bucket_date();
 
         let acceptable: Vec<String> = [before, after]
             .iter()

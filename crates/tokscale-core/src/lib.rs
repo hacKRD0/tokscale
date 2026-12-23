@@ -8044,13 +8044,13 @@ pub async fn generate_submission_graph_v2_with_factory_session(
     .await
 }
 
-/// Version of [`generate_local_graph_report`] that retains cost provenance.
+/// Private session-day aggregates with dates consistently bucketed in Denver.
 pub async fn generate_private_usage(
     mut options: ReportOptions,
     verified_factory_session: Option<&str>,
 ) -> Result<GraphResultV2, String> {
     // A synchronized transcript must land on the same calendar day on every device.
-    options.scanner_settings.bucket_timezone = Some("UTC".into());
+    options.scanner_settings.bucket_timezone = Some(private_usage::BUCKET_TIMEZONE.into());
     let pricing = load_pricing_for_local_parse().await;
     generate_graph_with_loaded_pricing(
         options, pricing.as_deref(), GraphPricingRequirement::Private, None,

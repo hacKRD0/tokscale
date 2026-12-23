@@ -25,6 +25,7 @@ import {
 
 export const privateSessionDays = pgTable("private_session_days", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  bucketTimezone: text("bucket_timezone").notNull().default("UTC"),
   device: text("device").notNull(),
   deviceName: text("device_name"),
   day: date("day").notNull(),
@@ -35,7 +36,7 @@ export const privateSessionDays = pgTable("private_session_days", {
   messages: bigint("messages", { mode: "number" }).notNull(),
   cells: jsonb("cells").$type<UsageCell[]>().notNull(),
 }, (t) => [
-  primaryKey({ columns: [t.userId, t.day, t.client, t.session, t.device] }),
+  primaryKey({ name: "private_session_days_scope_pk", columns: [t.userId, t.bucketTimezone, t.day, t.client, t.session, t.device] }),
 ]);
 
 export const privateLoginLimit = pgTable("private_login_limit", {

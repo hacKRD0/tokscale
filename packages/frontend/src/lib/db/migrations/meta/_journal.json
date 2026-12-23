@@ -281,6 +281,13 @@
       "when": 1797999750222,
       "tag": "0039_private-viewer-login",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798003943653,
+      "tag": "0040_private-denver-buckets",
+      "breakpoints": true
     }
   ]
 }

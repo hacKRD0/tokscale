@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LEDGER_TIME_ZONE } from "./calendar";
 
 const id = z.string().regex(/^[a-f0-9]{64}$/);
 const label = z.string().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/u);
@@ -34,7 +35,8 @@ const sessionDay = z.object({
 }).strict();
 
 export const privateSubmission = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
+  bucketTimezone: z.literal(LEDGER_TIME_ZONE),
   device: z.object({ id: z.string().regex(/^[A-Za-z0-9_.:-]{1,96}$/), name: label.nullable() }).strict(),
   observedAt: z.string().datetime({ offset: true }),
   sessions: z.array(sessionDay).min(1).max(300),
